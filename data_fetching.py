@@ -45,20 +45,24 @@ INDEX_TICKERS = {
 US_BENCHMARK = "SMH"   # VanEck Semiconductor ETF
 PL_BENCHMARK = "EPOL"  # iShares MSCI Poland
 
-# 100 zweryfikowanych i działających tickerów GPW
+# Statyczna lista radaru GPW (stan na 02.12.2026, as_of=2026-12-02).
+# 02.12.2026: SPL.WA -> EBP.WA (Santander Bank Polska zmienił nazwę na Erste Bank
+# Polska, komunikat GPW z 27.04.2026), usunięty EEX.WA (Yahoo: brak danych).
+# Lista nie śledzi rewizji indeksów GPW; zmiany składu (np. Passus, pełny sWIG80)
+# wymagają decyzji użytkownika.
 GPW_100_TICKERS = [
     # WIG20 (20)
     'ALE.WA', 'ALR.WA', 'BDX.WA', 'CDR.WA', 'CPS.WA', 'DNP.WA', 'JSW.WA', 'KGH.WA', 'KRU.WA', 'LPP.WA',
-    'MBK.WA', 'OPL.WA', 'PCO.WA', 'PEO.WA', 'PGE.WA', 'PKO.WA', 'PKN.WA', 'PZU.WA', 'SPL.WA', 'TPE.WA',
+    'MBK.WA', 'OPL.WA', 'PCO.WA', 'PEO.WA', 'PGE.WA', 'PKO.WA', 'PKN.WA', 'PZU.WA', 'EBP.WA', 'TPE.WA',
     # mWIG40 (40)
     '11B.WA', 'ABE.WA', 'ACP.WA', 'APR.WA', 'ASB.WA', 'BFT.WA', 'BHW.WA', 'CBF.WA', 'DOM.WA', 'DVL.WA',
     'EAT.WA', 'ENA.WA', 'ENP.WA', 'EUR.WA', 'GPP.WA', 'GPW.WA', 'GTC.WA', 'HUG.WA', 'ING.WA', 'CAR.WA',
     'LWB.WA', 'MAB.WA', 'MIL.WA', 'NEU.WA', 'PEP.WA', 'PKP.WA', 'RVU.WA', 'SLV.WA', 'TEN.WA', 'TXT.WA',
     'VRG.WA', 'WPL.WA', 'XTB.WA', 'ZEP.WA', 'DAT.WA', 'COG.WA', 'TOR.WA', 'UNT.WA', 'VOX.WA', 'WAS.WA',
-    # sWIG80 (40)
+    # sWIG80 (39 z 80; bez EEX.WA od 02.12.2026)
     'ALG.WA', 'AMB.WA', 'APT.WA', 'AST.WA', 'ATC.WA', 'ATG.WA', 'ATR.WA', 'BBT.WA', 'BCS.WA', 'BOW.WA',
     'BRS.WA', 'CAP.WA', 'CIG.WA', 'CLN.WA', 'CPL.WA', 'DAD.WA', 'DEK.WA', 'DGA.WA', 'EAH.WA', 'EDI.WA',
-    'EEX.WA', 'ELT.WA', 'ENT.WA', 'FTE.WA', 'GOP.WA', 'GRN.WA', 'HEL.WA', 'KGN.WA', 'LBW.WA', 'MCI.WA',
+    'ELT.WA', 'ENT.WA', 'FTE.WA', 'GOP.WA', 'GRN.WA', 'HEL.WA', 'KGN.WA', 'LBW.WA', 'MCI.WA',
     'MLS.WA', 'PCR.WA', 'PNT.WA', 'PHN.WA', 'PXM.WA', 'VOT.WA', 'WLT.WA', 'ZUE.WA', 'SNK.WA', 'SGN.WA'
 ]
 

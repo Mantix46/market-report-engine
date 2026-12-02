@@ -320,3 +320,11 @@ def test_get_index_tickers_v2_single_row_history_falls_back(monkeypatch):
     monkeypatch.setattr(data_fetching, "fetch_period_change", lambda t, period="7d": None)
     idx = data_fetching.get_index_tickers_v2()
     assert idx["WIG20 (Proxy EPOL)"] == "EPOL"
+
+
+def test_gpw_radar_uses_current_tickers():
+    """02.12.2026: Santander Bank Polska -> Erste Bank Polska (EBP.WA), EEX.WA bez danych."""
+    radar = data_fetching.GPW_100_TICKERS
+    assert "EBP.WA" in radar
+    assert "SPL.WA" not in radar and "EEX.WA" not in radar
+    assert len(radar) == len(set(radar)) == 99

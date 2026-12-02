@@ -1061,19 +1061,28 @@ FRED_RELEASES = {
 }
 
 # Daty DECYZJI (ostatni dzień posiedzenia) wg oficjalnych harmonogramów:
-# FOMC: federalreserve.gov/monetarypolicy/fomccalendars.htm; RPP: nbp.pl (harmonogram 2026).
-# Do uzupełnienia o kolejny rok, gdy banki centralne opublikują harmonogramy.
+# FOMC: federalreserve.gov/monetarypolicy/fomccalendars.htm (2027: komunikat z 12.11.2026,
+#       posiedzenie 26-27.10.2027 jest strategiczne, bez decyzji — pominięte);
+# RPP: nbp.pl/polityka-pieniezna/rada-polityki-pienieznej/harmonogram-rpp/ (sierpień = niedecyzyjne).
+# Sprawdzono 02.12.2026. Uzupełnij o kolejny rok, gdy banki opublikują harmonogramy
+# (fetch_macro_calendar ostrzega w logu MACRO_CALENDAR_WARN_DAYS dni przed końcem listy).
 MACRO_MEETINGS = {
     "US": ("Decyzja FOMC ws. stop procentowych (Fed)", [
         "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17",
         "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
+        "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09",
+        "2027-07-28", "2027-09-15", "2027-11-17",
     ]),
     "PL": ("Decyzja RPP ws. stop procentowych (NBP)", [
         "2026-01-14", "2026-02-04", "2026-03-04", "2026-04-09",
-        "2026-05-06", "2026-06-10", "2026-07-08", "2026-09-02",
+        "2026-05-06", "2026-06-02", "2026-07-08", "2026-09-09",
         "2026-10-07", "2026-11-04", "2026-12-02",
+        "2027-01-13", "2027-02-03", "2027-03-03", "2027-04-07",
+        "2027-05-06", "2027-06-02", "2027-07-07", "2027-09-08",
+        "2027-10-06", "2027-11-04", "2027-12-08",
     ]),
 }
+MACRO_CALENDAR_WARN_DAYS = 45
 
 
 def fetch_macro_calendar(days_ahead: int = 10, countries: Optional[list[str]] = None) -> list[dict]:
@@ -1121,8 +1130,12 @@ def fetch_macro_calendar(days_ahead: int = 10, countries: Optional[list[str]] = 
     for country, (name, dates) in MACRO_MEETINGS.items():
         if country not in countries:
             continue
-        if str(date_to)[:4] > max(dates)[:4]:
-            logger.warning("Kalendarz %s obejmuje dane do %s.", name, max(dates))
+        last = max(dates)
+        if last < str(date_from + timedelta(days=MACRO_CALENDAR_WARN_DAYS)):
+            logger.warning(
+                "Kalendarz '%s' kończy się %s — uzupełnij MACRO_MEETINGS o kolejny rok.",
+                name, last,
+            )
         for d in dates:
             if str(date_from) <= d <= str(date_to):
                 events.append({

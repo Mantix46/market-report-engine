@@ -1166,13 +1166,21 @@ def fetch_earnings_call_context(tickers: list[str], max_items: int = 2) -> dict:
                 raw_news = t.news or []
                 keywords = ("earnings call", "transcript", "guidance", "outlook", "results", "earnings")
                 for item in raw_news:
-                    content = item.get("content", {})
-                    title = content.get("title") or item.get("title", "")
-                    summary = content.get("summary", "")
-                    haystack = f"{title} {summary}".lower()
-                    if not any(keyword in haystack for keyword in keywords):
+                    try:
+                        content = item.get("content") or {}
+                        title = content.get("title") or item.get("title") or ""
+                        summary = content.get("summary") or ""
+                        haystack = f"{title} {summary}".lower()
+                        if not any(keyword in haystack for keyword in keywords):
+                            continue
+                        link = (
+                            item.get("link")
+                            or (content.get("clickThroughUrl") or {}).get("url")
+                            or (content.get("canonicalUrl") or {}).get("url")
+                        )
+                    except Exception as e:
+                        logger.warning(f"Pomijam wadliwy wpis newsów {ticker}: {e}")
                         continue
-                    link = item.get("link") or content.get("clickThroughUrl", {}).get("url") or content.get("canonicalUrl", {}).get("url")
                     items.append({
                         "title": title,
                         "summary": summary[:500] if summary else "",

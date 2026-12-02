@@ -101,6 +101,7 @@ def fetch_google_news_rss(
     url = _GOOGLE_NEWS_RSS_URL.format(query=encoded_query)
 
     articles = []
+    failed = False
     try:
         resp = requests.get(url, headers=_HEADERS, timeout=15)
         resp.raise_for_status()
@@ -143,15 +144,21 @@ def fetch_google_news_rss(
                 })
 
     except requests.exceptions.Timeout:
+        failed = True
         logger.warning(f"Google News RSS: timeout dla zapytania '{query}'")
     except requests.exceptions.RequestException as e:
+        failed = True
         logger.warning(f"Google News RSS: błąd sieci dla '{query}': {e}")
     except ET.ParseError as e:
+        failed = True
         logger.warning(f"Google News RSS: błąd parsowania XML dla '{query}': {e}")
     except Exception as e:
+        failed = True
         logger.warning(f"Google News RSS: nieoczekiwany błąd dla '{query}': {e}")
 
-    _news_cache[cache_k] = articles
+    # Pustej listy po błędzie (np. 429) nie cache'ujemy — kolejne wywołanie może się udać.
+    if articles or not failed:
+        _news_cache[cache_k] = articles
     return articles[:max_results]
 
 
@@ -171,40 +178,55 @@ def fetch_yfinance_news(ticker: str, max_per_ticker: int = 3) -> list[dict]:
 
     articles = []
     try:
-        t = yf.Ticker(ticker)
-        raw_news = t.news or []
-        for item in raw_news[:max_per_ticker]:
-            content = item.get("content", {})
-            title = content.get("title") or item.get("title", "")
-            publisher = (
-                content.get("provider", {}).get("displayName")
-                or item.get("publisher", "")
-            )
-            pub_date = content.get("pubDate") or item.get("providerPublishTime", "")
-            summary = content.get("summary", "")
-
-            # Link — próbuj z różnych pól (zależnie od wersji yfinance)
-            link = item.get("link")
-            if not link:
-                link = (
-                    content.get("clickThroughUrl", {}).get("url")
-                    or content.get("canonicalUrl", {}).get("url")
-                )
-
-            if title:
-                articles.append({
-                    "title": title,
-                    "publisher": publisher,
-                    "date": str(pub_date),
-                    "summary": summary[:200] if summary else "",
-                    "url": link or "",
-                    "source": "Yahoo Finance",
-                })
+        raw_news = yf.Ticker(ticker).news or []
     except Exception as e:
+        # Błąd pobrania (np. 429) — bez cache'owania pustej listy.
         logger.warning(f"yfinance news: brak newsów dla {ticker}: {e}")
+        return []
+
+    for item in raw_news:
+        if len(articles) >= max_per_ticker:
+            break
+        # Jeden wadliwy wpis (np. clickThroughUrl=None) nie przerywa całej listy.
+        try:
+            article = _parse_yfinance_news_item(item)
+        except Exception as e:
+            logger.warning(f"yfinance news: pomijam wadliwy wpis dla {ticker}: {e}")
+            continue
+        if article:
+            articles.append(article)
 
     _news_cache[cache_k] = articles
     return articles[:max_per_ticker]
+
+
+def _nested_url(content: dict, key: str) -> Optional[str]:
+    """content[key]['url'], odporne na brak klucza i na wartość None."""
+    return (content.get(key) or {}).get("url")
+
+
+def _yfinance_news_link(item: dict) -> str:
+    """Link artykułu z wpisu yfinance (różne wersje formatu), "" gdy brak."""
+    content = item.get("content") or {}
+    return item.get("link") or _nested_url(content, "clickThroughUrl") or _nested_url(content, "canonicalUrl") or ""
+
+
+def _parse_yfinance_news_item(item: dict) -> Optional[dict]:
+    content = item.get("content") or {}
+    title = content.get("title") or item.get("title") or ""
+    if not title:
+        return None
+    publisher = (content.get("provider") or {}).get("displayName") or item.get("publisher") or ""
+    pub_date = content.get("pubDate") or item.get("providerPublishTime") or ""
+    summary = content.get("summary") or ""
+    return {
+        "title": title,
+        "publisher": publisher,
+        "date": str(pub_date),
+        "summary": summary[:200],
+        "url": _yfinance_news_link(item),
+        "source": "Yahoo Finance",
+    }
 
 
 # ============================================================

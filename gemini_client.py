@@ -23,27 +23,31 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 GEMINI_DEFAULT_MODEL = "gemini-4-hydrogen"
-# Główny model, potem 3.8, potem 3.5, na końcu krótka próba 3.7.
+# Główny model, potem 3.5 (pisał raport w dni bez Hydrogen), na końcu 3.8.
+# Logi 18.11-02.12.2026: 3.8-flash nie odpowiedział ani razu (503 po 1-3 s
+# albo 504 po ~58 s), 3.7-flash z limitem 20 s też nigdy — 3.7 usunięty.
 GEMINI_MODEL_CHAIN = [
     "gemini-4-hydrogen",
-    "gemini-3.8-flash",
     "gemini-3.5-flash",
-    "gemini-3.7-flash",
+    "gemini-3.8-flash",
 ]
 GEMINI_FALLBACK_CHAIN = GEMINI_MODEL_CHAIN[1:]
 GEMINI_TIMEOUT_SECONDS = 360
-# Hydrogen: jedna próba 240 s (domyślny thinking_level=high jest wolniejszy niż 3.8).
-# Łączny budżet 360 s zostaje: 240 + 60 (3.8) + reszta na 3.5/3.7.
-# Druga próba Hydrogen (kolejne 240 s) nie mieściłaby się w tym budżecie.
+# Hydrogen: pierwsza próba do 240 s (domyślny thinking_level=high jest wolny).
+# 3.5: 180 s, bo limit 75 s kończył się 504 po stronie Google (w logach 45-90 s).
 # 3.8: jedna próba i przejście dalej po 60 s od jej startu.
-# 3.5: 180 s, bo limit 75 s kończył się 504 po stronie Google.
-# 3.7: ostatnia krótka próba, gdy 3.5 też nie odpowie.
 GEMINI_ATTEMPT_TIMEOUTS = {
     "gemini-4-hydrogen": 240,
-    "gemini-3.8-flash": 60,
     "gemini-3.5-flash": 180,
-    "gemini-3.7-flash": 20,
+    "gemini-3.8-flash": 60,
 }
+# Druga próba Hydrogen tylko po SZYBKIM 503/UNAVAILABLE (< 30 s; w logach 5 z 7
+# przypadków przychodziło po 2-11 s), po ~20 s przerwy. Jej limit zostawia
+# modelom zapasowym co najmniej GEMINI_FAST_RETRY_RESERVE_SECONDS budżetu.
+GEMINI_FAST_RETRY_MODELS = {"gemini-4-hydrogen"}
+GEMINI_FAST_RETRY_MAX_ELAPSED = 30
+GEMINI_FAST_RETRY_BACKOFF = 20
+GEMINI_FAST_RETRY_RESERVE_SECONDS = 120
 GEMINI_PRIMARY_SWITCH_SECONDS = 60
 GEMINI_ATTEMPT_TIMEOUT_SECONDS = GEMINI_ATTEMPT_TIMEOUTS[GEMINI_DEFAULT_MODEL]
 # Backoff po błędach przejściowych (429/500/502/503/504) — kolejne odstępy w sekundach.
@@ -52,11 +56,11 @@ GEMINI_RETRY_JITTER = 0.2  # +0..20% losowo, żeby nie trafiać równo w szczyt 
 # API odrzuca deadline < 10 s (400 "deadline ... too short, minimum 10s"), więc przy
 # mniejszym budżecie próby nie wysyłamy wcale.
 GEMINI_MIN_ATTEMPT_SECONDS = 10
-# Limit prób na model w całym wywołaniu (wszystkie rundy). Hydrogen i 3.8:
-# jedna próba — 503/504 od razu oddaje budżet kolejnemu modelowi.
-# Pozostałe: domyślny limit z backoffu.
+# Limit prób na model w całym wywołaniu (tylko w pierwszym przejściu łańcucha).
+# Hydrogen: 2, ale druga wyłącznie po szybkim 503 (GEMINI_FAST_RETRY_*).
+# 3.8: jedna próba. Pozostałe: domyślny limit z backoffu.
 GEMINI_MAX_ATTEMPTS_PER_MODEL = {
-    "gemini-4-hydrogen": 1,
+    "gemini-4-hydrogen": 2,
     "gemini-3.8-flash": 1,
 }
 GEMINI_MAX_ROUNDS = 3  # bezpiecznik: ile razy maksymalnie przejść cały łańcuch
@@ -92,6 +96,41 @@ def _is_transient_error(err: BaseException) -> bool:
     tokens = ("429", "500", "502", "503", "504", "unavailable", "overloaded",
               "resource_exhausted", "internal", "bad gateway", "deadline")
     return any(token in text for token in tokens)
+
+
+def _is_unavailable_error(err: BaseException) -> bool:
+    """503 / UNAVAILABLE ("high demand") — bez timeoutów i 504."""
+    if isinstance(err, TimeoutError):
+        return False
+    text = str(err).lower()
+    return "503" in text or "unavailable" in text
+
+
+def _log_response_metadata(model_name: str, response) -> None:
+    """Loguje model_version, zużycie tokenów i finish_reason udanej odpowiedzi."""
+    try:
+        usage = getattr(response, "usage_metadata", None)
+        if usage is not None:
+            tokens = ", ".join(
+                f"{label}={getattr(usage, field, None)}"
+                for label, field in (
+                    ("prompt", "prompt_token_count"),
+                    ("thinking", "thoughts_token_count"),
+                    ("odpowiedź", "candidates_token_count"),
+                    ("razem", "total_token_count"),
+                )
+            )
+        else:
+            tokens = "b/d"
+        candidates = getattr(response, "candidates", None) or []
+        finish = getattr(candidates[0], "finish_reason", None) if candidates else None
+        finish = getattr(finish, "name", finish)
+        logger.info(
+            f"Gemini — [{model_name}] model_version={getattr(response, 'model_version', None)}, "
+            f"tokeny: {tokens}, finish_reason={finish}."
+        )
+    except Exception as exc:  # metadane służą tylko diagnostyce
+        logger.debug(f"Gemini — nie udało się odczytać metadanych odpowiedzi: {exc}")
 
 
 def _error_status(err: BaseException) -> str:
@@ -193,7 +232,10 @@ def call_gemini(prompt: str, api_key: str) -> tuple[str, str]:
 
     Każdy model: błędy przejściowe (429/500/502/503/504) są ponawiane z backoffem
     5/15/30 s + jitter, ograniczonym pozostałym budżetem — poza modelami
-    z GEMINI_MAX_ATTEMPTS_PER_MODEL (3.8: jedna próba łącznie, potem kolejny model).
+    z GEMINI_MAX_ATTEMPTS_PER_MODEL (3.8: jedna próba łącznie, potem kolejny model;
+    Hydrogen: druga próba tylko po 503 w < 30 s, po ~20 s przerwy, z limitem
+    zostawiającym modelom zapasowym GEMINI_FAST_RETRY_RESERVE_SECONDS).
+    Modele z limitem prób są próbowane tylko w pierwszym przejściu łańcucha.
     Próba nie jest wysyłana, gdy budżet < GEMINI_MIN_ATTEMPT_SECONDS (minimum API).
     Timeout klienta ponawia tylko gemini-3.5-flash (inne modele od razu ustępują
     miejsca kolejnemu).
@@ -223,6 +265,7 @@ def call_gemini(prompt: str, api_key: str) -> tuple[str, str]:
             if capped and attempts_total.get(model_name, 0) >= max_attempts:
                 continue
             attempt = 0
+            fast_retry = False
             while attempt < max_attempts:
                 remaining = deadline - time.monotonic()
                 if remaining < GEMINI_MIN_ATTEMPT_SECONDS:
@@ -235,6 +278,11 @@ def call_gemini(prompt: str, api_key: str) -> tuple[str, str]:
                 attempt_timeout = max(
                     GEMINI_MIN_ATTEMPT_SECONDS, min(remaining, _attempt_limit(model_name))
                 )
+                if fast_retry:
+                    attempt_timeout = min(
+                        attempt_timeout, remaining - GEMINI_FAST_RETRY_RESERVE_SECONDS
+                    )
+                started = time.monotonic()
                 try:
                     logger.info(
                         f"Gemini — [{model_name}] runda {round_no}, próba "
@@ -245,7 +293,11 @@ def call_gemini(prompt: str, api_key: str) -> tuple[str, str]:
                     )
                     if not response.text:
                         raise Exception("Pusta odpowiedź z Gemini.")
-                    logger.info(f"Gemini — odpowiedź z modelu {model_name} (próba {attempt}).")
+                    logger.info(
+                        f"Gemini — odpowiedź z modelu {model_name} (próba {attempt}, "
+                        f"{time.monotonic() - started:.0f}s)."
+                    )
+                    _log_response_metadata(model_name, response)
                     return response.text, model_name
                 except Exception as e:
                     last_error = e
@@ -267,6 +319,28 @@ def call_gemini(prompt: str, api_key: str) -> tuple[str, str]:
                         logger.info(f"Gemini — [{model_name}] błąd trwały, wykluczam model.")
                         excluded.add(model_name)
                         break
+                    if model_name in GEMINI_FAST_RETRY_MODELS:
+                        elapsed = time.monotonic() - started
+                        left = deadline - time.monotonic()
+                        delay = GEMINI_FAST_RETRY_BACKOFF * (
+                            1 + random.uniform(0, GEMINI_RETRY_JITTER)
+                        )
+                        budget_after = left - delay - GEMINI_FAST_RETRY_RESERVE_SECONDS
+                        if (attempt >= max_attempts or not _is_unavailable_error(e)
+                                or elapsed >= GEMINI_FAST_RETRY_MAX_ELAPSED
+                                or budget_after < GEMINI_MIN_ATTEMPT_SECONDS):
+                            logger.info(
+                                f"Gemini — [{model_name}] bez ponowienia (status {status}, "
+                                f"{elapsed:.0f}s), przechodzę dalej."
+                            )
+                            break
+                        logger.info(
+                            f"Gemini — [{model_name}] szybkie 503 po {elapsed:.0f}s, czekam "
+                            f"{delay:.1f}s przed próbą {attempt + 1}/{max_attempts}."
+                        )
+                        time.sleep(delay)
+                        fast_retry = True
+                        continue
                     if attempt >= max_attempts:
                         logger.info(f"Gemini — [{model_name}] limit prób, przechodzę dalej.")
                         break
@@ -283,4 +357,7 @@ def call_gemini(prompt: str, api_key: str) -> tuple[str, str]:
                         f"przed próbą {attempt + 1}/{max_attempts}."
                     )
                     time.sleep(delay)
+            if capped:
+                # Modele z limitem prób nie wracają w kolejnych rundach.
+                attempts_total[model_name] = max_attempts
     raise last_error or Exception("Gemini: wszystkie modele nieudane")

@@ -257,6 +257,15 @@ def _stooq_fallback_history(ticker: str, period: str) -> Optional[pd.DataFrame]:
     return sliced if len(sliced) >= 2 else None
 
 
+# Komunikaty yfinance/Yahoo oznaczające trwały brak danych — ponawianie nic nie da.
+PERMANENT_FETCH_ERRORS = ("no data found", "quote not found", "possibly delisted")
+
+
+def _is_permanent_fetch_error(message: Optional[str]) -> bool:
+    text = (message or "").lower()
+    return any(token in text for token in PERMANENT_FETCH_ERRORS)
+
+
 def fetch_quote(ticker: str, period: str = "5d") -> dict:
     """Pobiera surowe dane notowania jednej spółki z yfinance.
 
@@ -274,6 +283,10 @@ def fetch_quote(ticker: str, period: str = "5d") -> dict:
                 hist, source = stooq, "stooq"
 
         if hist.empty:
+            last_error = getattr(getattr(t, "_price_history", None), "_last_error", None)
+            if isinstance(last_error, str) and _is_permanent_fetch_error(last_error):
+                return {"symbol": ticker, "error": True, "permanent": True,
+                        "error_message": last_error}
             return {"symbol": ticker, "error": True}
         
         latest_close = hist["Close"].iloc[-1]
@@ -307,6 +320,8 @@ def fetch_quote(ticker: str, period: str = "5d") -> dict:
         }
     except Exception as e:
         logger.warning(f"Błąd pobierania {ticker}: {e}")
+        if _is_permanent_fetch_error(str(e)):
+            return {"symbol": ticker, "error": True, "permanent": True, "error_message": str(e)}
         return {"symbol": ticker, "error": True}
 
 
@@ -327,6 +342,13 @@ class TickerCache:
             if not result.get("error"):
                 self._cache[key] = result
                 return result
+            if result.get("permanent"):
+                # "No data found" / "Quote not found" / "possibly delisted" — błąd trwały.
+                logger.warning(
+                    f"{ticker}: brak danych w Yahoo ({result.get('error_message') or 'błąd trwały'}) "
+                    "— bez ponawiania, ticker do weryfikacji."
+                )
+                break
             if attempt < self.max_retries - 1:
                 wait = self.backoff * (attempt + 1)
                 logger.info(f"Re-trying {ticker} (attempt {attempt+1}/{self.max_retries}) in {wait}s...")

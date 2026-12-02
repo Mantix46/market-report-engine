@@ -439,3 +439,60 @@ def test_slice_period_variants():
     assert len(data_fetching._slice_period(df, "7d")) == 5  # 25.11-01.12 (kalendarzowo)
     assert len(data_fetching._slice_period(df, "ytd")) == 6
     assert len(data_fetching._slice_period(df, "1mo")) == 6
+
+
+# --- TickerCache: błędy trwałe bez ponawiania ---
+
+@pytest.mark.parametrize("message", [
+    "Quote not found for symbol: SPL.WA",
+    "$EEX.WA: No data found, symbol may be delisted",
+    "possibly delisted; no price data found (period=5d)",
+])
+def test_ticker_cache_does_not_retry_permanent_errors(monkeypatch, message):
+    calls, sleeps = [], []
+    monkeypatch.setattr(data_fetching.time, "sleep", lambda s: sleeps.append(s))
+
+    class _DeadPriceHistory:
+        _last_error = message
+
+    class _DeadTicker:
+        fast_info = {}
+        _price_history = _DeadPriceHistory()
+
+        def __init__(self, symbol):
+            calls.append(symbol)
+
+        def history(self, period="5d"):
+            return pd.DataFrame()
+
+    monkeypatch.setattr(data_fetching.yf, "Ticker", _DeadTicker)
+    result = data_fetching.TickerCache().fetch("DEAD.WA")
+    assert result["error"] and result["permanent"]
+    assert calls == ["DEAD.WA"] and sleeps == []
+
+
+def test_ticker_cache_permanent_error_from_exception(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(data_fetching.time, "sleep", lambda s: sleeps.append(s))
+
+    class _RaisingTicker:
+        def __init__(self, symbol):
+            pass
+
+        def history(self, period="5d"):
+            raise Exception("Quote not found for symbol: SPL.WA")
+
+    monkeypatch.setattr(data_fetching.yf, "Ticker", _RaisingTicker)
+    assert data_fetching.TickerCache().fetch("SPL.WA")["permanent"] is True
+    assert sleeps == []
+
+
+def test_ticker_cache_retries_transient_errors(monkeypatch):
+    attempts, sleeps = [], []
+    monkeypatch.setattr(data_fetching.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(
+        data_fetching, "fetch_quote",
+        lambda t, period="5d": attempts.append(t) or {"symbol": t, "error": True},
+    )
+    assert data_fetching.TickerCache().fetch("AAPL")["error"]
+    assert len(attempts) == 3 and sleeps == [2.0, 4.0]

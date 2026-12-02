@@ -520,14 +520,18 @@ def build_report(persist_state: bool = True, *, sec_scan: Optional[SecScan] = No
     collect_v2_extras(data)
     if not has_ai:
         logger.info("Brak poprawnego klucza GEMINI_API_KEY. Uzywam generatora regułowego.")
-        return render_basic_report_v2(data)
+        return render_basic_report_v2(data, reason="brak klucza Gemini")
     logger.info("Klucz Gemini znaleziony. Generowanie analizy AI...")
     try:
         return render_ai_report_v2(data, api_key)
     except Exception as e:
         logger.error(f"Blad generowania przez Gemini: {e}")
         logger.info("Fallback do generatora regułowego (bez ponownego pobierania danych).")
-        return render_basic_report_v2(data)
+        reason = (
+            "Gemini: przekroczony limit czasu" if isinstance(e, TimeoutError)
+            else f"błąd Gemini: {type(e).__name__}"
+        )
+        return render_basic_report_v2(data, reason=reason)
 
 
 def build_basic_report(persist_state: bool = True) -> str:

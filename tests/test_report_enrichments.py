@@ -168,7 +168,7 @@ def test_optional_provider_failures_reach_smtp_and_keep_other_sentiment(monkeypa
         "prediction_feedback": {},
     })
     monkeypatch.setattr(layout_v2, "collect_v2_extras", Mock())
-    monkeypatch.setattr(layout_v2, "render_basic_report_v2", lambda data: layout_v2._assemble_report(
+    monkeypatch.setattr(layout_v2, "render_basic_report_v2", lambda data, reason=None: layout_v2._assemble_report(
         data, {heading: heading for heading in layout_v2.V2_AI_HEADERS},
     ))
     monkeypatch.setattr(layout_v2, "build_movers_md", lambda _: "## Radar")

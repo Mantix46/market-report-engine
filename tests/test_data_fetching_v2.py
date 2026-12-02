@@ -320,3 +320,179 @@ def test_get_index_tickers_v2_single_row_history_falls_back(monkeypatch):
     monkeypatch.setattr(data_fetching, "fetch_period_change", lambda t, period="7d": None)
     idx = data_fetching.get_index_tickers_v2()
     assert idx["WIG20 (Proxy EPOL)"] == "EPOL"
+
+
+def test_gpw_radar_uses_current_tickers():
+    """02.12.2026: pełny WIG20+mWIG40+sWIG80; Erste (EBP.WA) zamiast Santandera, Passus zamiast Bumechu."""
+    radar = data_fetching.GPW_100_TICKERS
+    assert "EBP.WA" in radar and "PAS.WA" in radar
+    assert not {"SPL.WA", "EEX.WA", "BMC.WA"} & set(radar)
+    assert len(radar) == len(set(radar)) == 140
+
+
+# --- Stooq jako zapasowe źródło historii indeksów GPW (WIG20/mWIG40/sWIG80) ---
+
+_STOOQ_CSV = (
+    "Date,Open,High,Low,Close,Volume\n"
+    "2026-11-24,3000,3010,2990,3000,100\n"
+    "2026-11-25,3000,3030,2995,3030,120\n"
+    "2026-11-26,3030,3040,3000,3015,110\n"
+    "2026-11-27,3015,3050,3010,3045,130\n"
+    "2026-11-28,3045,3070,3040,3060,90\n"
+    "2026-12-01,3060,3100,3050,3090,140\n"
+)
+_STOOQ_HTML = "<!DOCTYPE html><html><head><script>challenge()</script></head><body></body></html>"
+
+
+class _OneRowTicker:
+    """Yahoo dla WIG20.WA: tylko 1 wiersz historii."""
+    fast_info = {}
+
+    def __init__(self, symbol):
+        self.symbol = symbol
+
+    def history(self, period="5d"):
+        idx = pd.DatetimeIndex([pd.Timestamp("2026-12-01")])
+        return pd.DataFrame({"Open": [3060.0], "High": [3100.0], "Low": [3050.0],
+                             "Close": [3090.0], "Volume": [0]}, index=idx)
+
+
+class _Resp:
+    def __init__(self, text, content_type="text/csv", status=200):
+        self.text = text
+        self.headers = {"Content-Type": content_type}
+        self.status_code = status
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise data_fetching.requests.HTTPError(f"{self.status_code}")
+
+
+@pytest.fixture
+def stooq_env(monkeypatch):
+    import datetime as _dt
+    data_fetching._STOOQ_CACHE.clear()
+    monkeypatch.setattr(data_fetching, "GLOBAL_CACHE", data_fetching.TickerCache(max_retries=1))
+    monkeypatch.setattr(data_fetching.yf, "Ticker", _OneRowTicker)
+    monkeypatch.setattr(data_fetching, "warsaw_today", lambda: _dt.date(2026, 12, 2))
+    calls = []
+
+    def install(response):
+        def fake_get(url, params=None, timeout=None, headers=None):
+            calls.append((url, params, timeout))
+            if isinstance(response, Exception):
+                raise response
+            return response
+        monkeypatch.setattr(data_fetching.requests, "get", fake_get)
+        return calls
+    yield install
+    data_fetching._STOOQ_CACHE.clear()
+
+
+def test_one_row_yahoo_uses_stooq_history_for_wig20(stooq_env):
+    calls = stooq_env(_Resp(_STOOQ_CSV))
+    idx = data_fetching.get_index_tickers_v2()
+    assert idx["WIG20"] == "WIG20.WA"
+    quote = data_fetching.fetch_quote_cached("WIG20.WA", period="5d")
+    assert quote["source"] == "stooq" and quote["price"] == 3090.0
+    assert quote["change_pct"] == round((3090 / 3060 - 1) * 100, 2)
+    assert data_fetching.fetch_period_change("WIG20.WA", "5d") == round((3090 / 3030 - 1) * 100, 2)
+    # Jedno zapytanie do Stooq na przebieg (cache), z krótkim timeoutem.
+    assert len(calls) == 1
+    assert calls[0][1]["s"] == "wig20" and calls[0][2] == data_fetching.STOOQ_TIMEOUT
+
+
+def test_stooq_html_challenge_falls_back_to_epol(stooq_env):
+    stooq_env(_Resp(_STOOQ_HTML, content_type="text/html; charset=utf-8"))
+    idx = data_fetching.get_index_tickers_v2()
+    assert idx["WIG20 (Proxy EPOL)"] == "EPOL"
+    assert "WIG20" not in idx
+
+
+def test_stooq_html_without_content_type_is_rejected(stooq_env):
+    stooq_env(_Resp(_STOOQ_HTML, content_type=""))
+    assert data_fetching.fetch_stooq_history("wig20") is None
+
+
+def test_stooq_timeout_falls_back_to_epol(stooq_env):
+    stooq_env(data_fetching.requests.Timeout("read timeout"))
+    assert data_fetching.get_index_tickers_v2()["WIG20 (Proxy EPOL)"] == "EPOL"
+
+
+def test_stooq_supports_mwig40_and_swig80(stooq_env):
+    calls = stooq_env(_Resp(_STOOQ_CSV))
+    for ticker, symbol in (("MWIG40.WA", "mwig40"), ("SWIG80.WA", "swig80")):
+        assert data_fetching.fetch_period_change(ticker, "ytd") is not None
+        assert calls[-1][1]["s"] == symbol
+
+
+def test_stooq_not_used_for_regular_tickers(stooq_env):
+    calls = stooq_env(_Resp(_STOOQ_CSV))
+    quote = data_fetching.fetch_quote("PKO.WA")
+    assert quote["source"] == "yahoo" and quote["change_pct"] is None
+    assert calls == []
+
+
+def test_slice_period_variants():
+    df = pd.read_csv(data_fetching.io.StringIO(_STOOQ_CSV), parse_dates=["Date"]).set_index("Date")
+    assert len(data_fetching._slice_period(df, "5d")) == 5
+    assert len(data_fetching._slice_period(df, "7d")) == 5  # 25.11-01.12 (kalendarzowo)
+    assert len(data_fetching._slice_period(df, "ytd")) == 6
+    assert len(data_fetching._slice_period(df, "1mo")) == 6
+
+
+# --- TickerCache: błędy trwałe bez ponawiania ---
+
+@pytest.mark.parametrize("message", [
+    "Quote not found for symbol: SPL.WA",
+    "$EEX.WA: No data found, symbol may be delisted",
+    "possibly delisted; no price data found (period=5d)",
+])
+def test_ticker_cache_does_not_retry_permanent_errors(monkeypatch, message):
+    calls, sleeps = [], []
+    monkeypatch.setattr(data_fetching.time, "sleep", lambda s: sleeps.append(s))
+
+    class _DeadPriceHistory:
+        _last_error = message
+
+    class _DeadTicker:
+        fast_info = {}
+        _price_history = _DeadPriceHistory()
+
+        def __init__(self, symbol):
+            calls.append(symbol)
+
+        def history(self, period="5d"):
+            return pd.DataFrame()
+
+    monkeypatch.setattr(data_fetching.yf, "Ticker", _DeadTicker)
+    result = data_fetching.TickerCache().fetch("DEAD.WA")
+    assert result["error"] and result["permanent"]
+    assert calls == ["DEAD.WA"] and sleeps == []
+
+
+def test_ticker_cache_permanent_error_from_exception(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(data_fetching.time, "sleep", lambda s: sleeps.append(s))
+
+    class _RaisingTicker:
+        def __init__(self, symbol):
+            pass
+
+        def history(self, period="5d"):
+            raise Exception("Quote not found for symbol: SPL.WA")
+
+    monkeypatch.setattr(data_fetching.yf, "Ticker", _RaisingTicker)
+    assert data_fetching.TickerCache().fetch("SPL.WA")["permanent"] is True
+    assert sleeps == []
+
+
+def test_ticker_cache_retries_transient_errors(monkeypatch):
+    attempts, sleeps = [], []
+    monkeypatch.setattr(data_fetching.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(
+        data_fetching, "fetch_quote",
+        lambda t, period="5d": attempts.append(t) or {"symbol": t, "error": True},
+    )
+    assert data_fetching.TickerCache().fetch("AAPL")["error"]
+    assert len(attempts) == 3 and sleeps == [2.0, 4.0]

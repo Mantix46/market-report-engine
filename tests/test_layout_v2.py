@@ -134,10 +134,10 @@ def test_earnings_are_used_only_in_saturday_forecast(sample_data, monkeypatch, s
         sections = "\n\n".join(f"{heading}\nTreść" for heading in layout_v2.V2_AI_HEADERS)
         if len(prompts) == 2:
             return forecasts.replace("malejący stres sprzyja popytowi na akcje",
-                                     "mocniejsze wyniki mogą poprawić oczekiwania inwestorów")
+                                     "mocniejsze wyniki mogą poprawić oczekiwania inwestorów"), "gemini-3.5-flash"
         if saturday:
             sections += f"\n\n{layout_v2.PREDICTION_REVIEW_HEADER}\nBrak rozliczeń.\n\n{forecasts}"
-        return sections
+        return sections, "gemini-4-hydrogen"
 
     monkeypatch.setattr(layout_v2, "_call_gemini_v2", gemini)
     ai_report = layout_v2.render_ai_report_v2(sample_data, "mock-key")
@@ -156,9 +156,9 @@ def test_earnings_are_used_only_in_saturday_forecast(sample_data, monkeypatch, s
         body, forecast_section = ai_report.split(layout_v2.PREDICTIONS_HEADER, 1)
         expected = "mocniejsze wyniki mogą poprawić oczekiwania inwestorów"
         assert expected not in body and expected in forecast_section
-        monkeypatch.setattr(layout_v2, "_call_gemini_v2", lambda *_: forecasts.replace(
+        monkeypatch.setattr(layout_v2, "_call_gemini_v2", lambda *_: (forecasts.replace(
             "malejący stres", "przychody 2,5 mld USD",
-        ))
+        ), "gemini-4-hydrogen"))
         section, _ = layout_v2._weekly_forecasts(sample_data, forecasts, "mock-key")
         assert section == forecasts
 
@@ -486,3 +486,27 @@ def test_basic_company_impact_rules():
         {"change_pct": -3.0}, {}) == "negatywny"
     assert layout_v2._basic_company_impact(
         {"change_pct": 0.5}, {"volume_ratio_10d": 1.0}) == "neutralny"
+
+
+def test_basic_report_footer_names_rule_generator_and_reason(sample_data):
+    md = layout_v2.render_basic_report_v2(sample_data, reason="błąd Gemini: TimeoutError")
+    assert md.rstrip().endswith("> Źródło analizy: generator regułowy (błąd Gemini: TimeoutError)")
+    assert sample_data["analysis_source"].startswith("generator regułowy")
+    assert layout_v2.render_basic_report_v2(sample_data).rstrip().endswith(
+        "> Źródło analizy: generator regułowy")
+
+
+def test_ai_report_footer_names_model(sample_data, monkeypatch):
+    sections = "\n\n".join(f"{heading}\nTreść" for heading in layout_v2.V2_AI_HEADERS)
+    monkeypatch.setattr(layout_v2, "_call_gemini_v2", lambda *_: (sections, "gemini-3.5-flash"))
+    md = layout_v2.render_ai_report_v2(sample_data, "mock-key")
+    assert md.rstrip().endswith("> Źródło analizy: Gemini gemini-3.5-flash")
+    assert sample_data["analysis_model"] == "gemini-3.5-flash"
+
+
+def test_enrich_predictions_sets_model(sample_data):
+    preds = [{"ticker": "MU"}, {"ticker": "XTB.WA", "model": "gemini-3.5-flash"}]
+    layout_v2._enrich_predictions(sample_data, preds, "gemini_report", model="gemini-4-hydrogen")
+    assert [p["model"] for p in preds] == ["gemini-4-hydrogen", "gemini-3.5-flash"]
+    rule = layout_v2._enrich_predictions(sample_data, [{"ticker": "MU"}], "rule_based_pre_gemini")
+    assert rule[0]["model"] == ""

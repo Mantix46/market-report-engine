@@ -15,6 +15,7 @@ import sys
 import logging
 
 from market_calendar import warsaw_today
+from run_summary import record_degradation
 from sec_edgar import SecError, sec_budget, sec_get
 
 logger = logging.getLogger(__name__)
@@ -45,21 +46,29 @@ INDEX_TICKERS = {
 US_BENCHMARK = "SMH"   # VanEck Semiconductor ETF
 PL_BENCHMARK = "EPOL"  # iShares MSCI Poland
 
-# 100 zweryfikowanych i działających tickerów GPW
+# Radar GPW = pełny skład WIG20 + mWIG40 + sWIG80 (stan na 02.12.2026, po sesji).
+# Źródło: skład StockWatch z 02.12.2026 + korekta nadzwyczajna GPW Benchmark
+# (Passus PAS.WA zastępuje Bumech BMC.WA w sWIG80 po sesji 02.12.2026).
+# Najbliższa korekta kwartalna: ogłoszenie 03.12.2026, wejście po sesji 18.12.2026.
+# Symbole Yahoo zweryfikowane notowaniami z 02.12.2026 (gpw-oki-screener).
 GPW_100_TICKERS = [
     # WIG20 (20)
-    'ALE.WA', 'ALR.WA', 'BDX.WA', 'CDR.WA', 'CPS.WA', 'DNP.WA', 'JSW.WA', 'KGH.WA', 'KRU.WA', 'LPP.WA',
-    'MBK.WA', 'OPL.WA', 'PCO.WA', 'PEO.WA', 'PGE.WA', 'PKO.WA', 'PKN.WA', 'PZU.WA', 'SPL.WA', 'TPE.WA',
+    'ALE.WA', 'ALR.WA', 'BDX.WA', 'CDR.WA', 'DNP.WA', 'EBP.WA', 'KGH.WA', 'KRU.WA', 'KTY.WA', 'LPP.WA',
+    'MBK.WA', 'MDV.WA', 'PCO.WA', 'PEO.WA', 'PGE.WA', 'PKN.WA', 'PKO.WA', 'PZU.WA', 'TPE.WA', 'ZAB.WA',
     # mWIG40 (40)
-    '11B.WA', 'ABE.WA', 'ACP.WA', 'APR.WA', 'ASB.WA', 'BFT.WA', 'BHW.WA', 'CBF.WA', 'DOM.WA', 'DVL.WA',
-    'EAT.WA', 'ENA.WA', 'ENP.WA', 'EUR.WA', 'GPP.WA', 'GPW.WA', 'GTC.WA', 'HUG.WA', 'ING.WA', 'CAR.WA',
-    'LWB.WA', 'MAB.WA', 'MIL.WA', 'NEU.WA', 'PEP.WA', 'PKP.WA', 'RVU.WA', 'SLV.WA', 'TEN.WA', 'TXT.WA',
-    'VRG.WA', 'WPL.WA', 'XTB.WA', 'ZEP.WA', 'DAT.WA', 'COG.WA', 'TOR.WA', 'UNT.WA', 'VOX.WA', 'WAS.WA',
-    # sWIG80 (40)
-    'ALG.WA', 'AMB.WA', 'APT.WA', 'AST.WA', 'ATC.WA', 'ATG.WA', 'ATR.WA', 'BBT.WA', 'BCS.WA', 'BOW.WA',
-    'BRS.WA', 'CAP.WA', 'CIG.WA', 'CLN.WA', 'CPL.WA', 'DAD.WA', 'DEK.WA', 'DGA.WA', 'EAH.WA', 'EDI.WA',
-    'EEX.WA', 'ELT.WA', 'ENT.WA', 'FTE.WA', 'GOP.WA', 'GRN.WA', 'HEL.WA', 'KGN.WA', 'LBW.WA', 'MCI.WA',
-    'MLS.WA', 'PCR.WA', 'PNT.WA', 'PHN.WA', 'PXM.WA', 'VOT.WA', 'WLT.WA', 'ZUE.WA', 'SNK.WA', 'SGN.WA'
+    'ABE.WA', 'ACP.WA', 'APR.WA', 'ASB.WA', 'ASE.WA', 'ATT.WA', 'BFT.WA', 'BHW.WA', 'BNP.WA', 'CAR.WA',
+    'CBF.WA', 'CPS.WA', 'CRI.WA', 'DIA.WA', 'DOM.WA', 'DVL.WA', 'EAT.WA', 'ENA.WA', 'GPP.WA', 'GPW.WA',
+    'ING.WA', 'JSW.WA', 'LBW.WA', 'MBR.WA', 'MIL.WA', 'MRB.WA', 'MUR.WA', 'NEU.WA', 'NWG.WA', 'OPL.WA',
+    'PEP.WA', 'PXM.WA', 'RBW.WA', 'SNT.WA', 'TEN.WA', 'TXT.WA', 'VOX.WA', 'VRC.WA', 'WPL.WA', 'XTB.WA',
+    # sWIG80 (80)
+    '11B.WA', 'ABS.WA', 'AGO.WA', 'AMB.WA', 'AMC.WA', 'ANR.WA', 'APT.WA', 'ARH.WA', 'ARL.WA', 'AST.WA',
+    'ATA.WA', 'ATC.WA', 'ATR.WA', 'BCX.WA', 'BIO.WA', 'BLO.WA', 'BOS.WA', 'BRS.WA', 'CIG.WA', 'CLN.WA',
+    'CMP.WA', 'COG.WA', 'CRJ.WA', 'CRQ.WA', 'CTX.WA', 'DAD.WA', 'DAT.WA', 'DCR.WA', 'DIG.WA', 'ECH.WA',
+    'ELT.WA', 'ENT.WA', 'EUR.WA', 'FRO.WA', 'FTE.WA', 'GNS.WA', 'GRX.WA', 'HUG.WA', 'ICE.WA', 'IMC.WA',
+    'KGN.WA', 'LWB.WA', 'MCI.WA', 'MDG.WA', 'MLG.WA', 'MNC.WA', 'MRC.WA', 'MSZ.WA', 'OND.WA', 'OPN.WA',
+    'PAS.WA', 'PCR.WA', 'PLW.WA', 'QRS.WA', 'REX.WA', 'ROB.WA', 'RVU.WA', 'S2B.WA', 'SCP.WA', 'SCW.WA',
+    'SEL.WA', 'SGN.WA', 'SKA.WA', 'SLV.WA', 'SNK.WA', 'STP.WA', 'STX.WA', 'SVE.WA', 'TAR.WA', 'TOA.WA',
+    'TOR.WA', 'UNI.WA', 'UNT.WA', 'VGO.WA', 'VOT.WA', 'VRG.WA', 'WLT.WA', 'WWL.WA', 'ZEP.WA', 'ZRE.WA',
 ]
 
 RADAR_GPW = GPW_100_TICKERS
@@ -163,15 +172,126 @@ def clean_history(ticker: str, hist: pd.DataFrame, t: Optional[yf.Ticker] = None
     return hist
 
 
+# ============================================================
+# Stooq — zapasowe źródło dziennej historii indeksów GPW
+# ============================================================
+# Yahoo zwraca dla WIG20.WA / MWIG40.WA / SWIG80.WA tylko 1 wiersz historii
+# (brak zmiany 1D/1T/YTD). Stooq udostępnia dzienny CSV bez klucza, ale bywa,
+# że zamiast CSV odsyła stronę HTML z wyzwaniem JS — wtedy traktujemy to jak błąd.
+STOOQ_INDEX_SYMBOLS = {
+    "WIG20.WA": "wig20",
+    "MWIG40.WA": "mwig40",
+    "SWIG80.WA": "swig80",
+}
+STOOQ_CSV_URL = "https://stooq.com/q/d/l/"
+STOOQ_TIMEOUT = (3, 6)  # (połączenie, odczyt) w sekundach
+_STOOQ_CACHE: dict[str, Optional[pd.DataFrame]] = {}
+
+
+def fetch_stooq_history(symbol: str) -> Optional[pd.DataFrame]:
+    """Dzienna historia (od 1 stycznia poprzedniego roku) ze Stooq albo None.
+
+    None, gdy odpowiedź nie jest CSV (np. HTML z wyzwaniem JS, "Brak danych"),
+    ma mniej niż 2 wiersze lub zapytanie się nie powiodło. Wynik (także None)
+    jest cache'owany na przebieg, żeby nie powtarzać timeoutów."""
+    if symbol in _STOOQ_CACHE:
+        return _STOOQ_CACHE[symbol]
+    result = None
+    today = warsaw_today()
+    params = {
+        "s": symbol,
+        "i": "d",
+        "d1": f"{today.year - 1}0101",
+        "d2": today.strftime("%Y%m%d"),
+    }
+    try:
+        resp = requests.get(STOOQ_CSV_URL, params=params, timeout=STOOQ_TIMEOUT,
+                            headers={"User-Agent": "Mozilla/5.0"})
+        resp.raise_for_status()
+        text = (resp.text or "").lstrip("﻿").lstrip()
+        content_type = (resp.headers.get("Content-Type") or "").lower()
+        if text.startswith("<") or "html" in content_type or not text.lower().startswith("date,"):
+            logger.warning(f"Stooq {symbol}: odpowiedź nie jest CSV (np. wyzwanie JS) — pomijam.")
+        else:
+            df = pd.read_csv(io.StringIO(text))
+            df.columns = [str(c).strip().capitalize() for c in df.columns]
+            if "Date" in df.columns and "Close" in df.columns:
+                df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+                df = df.dropna(subset=["Date", "Close"]).set_index("Date").sort_index()
+                if "Volume" not in df.columns:
+                    df["Volume"] = 0
+                df["Volume"] = df["Volume"].fillna(0)
+                if len(df) >= 2:
+                    result = df
+            if result is None:
+                logger.warning(f"Stooq {symbol}: za mało danych w CSV.")
+    except Exception as e:
+        logger.warning(f"Stooq {symbol}: błąd pobierania ({type(e).__name__}: {e}).")
+    _STOOQ_CACHE[symbol] = result
+    return result
+
+
+def _slice_period(df: pd.DataFrame, period: str) -> pd.DataFrame:
+    """Przycina dzienną historię do okresu w notacji yfinance (5d, 7d, 1mo, ytd, 1y)."""
+    if df is None or df.empty:
+        return df
+    last = df.index[-1]
+    p = (period or "").lower()
+    if p == "ytd":
+        return df[df.index.year == last.year]
+    m = re.fullmatch(r"(\d+)(d|mo|y)", p)
+    if not m:
+        return df
+    n, unit = int(m.group(1)), m.group(2)
+    days = {"d": n, "mo": 31 * n, "y": 366 * n}[unit]
+    if unit == "d" and n <= 5:
+        # yfinance "5d" = 5 ostatnich sesji
+        return df.iloc[-n:]
+    return df[df.index > last - pd.Timedelta(days=days)]
+
+
+def _stooq_fallback_history(ticker: str, period: str) -> Optional[pd.DataFrame]:
+    """Historia ze Stooq dla indeksów GPW z STOOQ_INDEX_SYMBOLS (None dla innych)."""
+    symbol = STOOQ_INDEX_SYMBOLS.get(ticker)
+    if not symbol:
+        return None
+    df = fetch_stooq_history(symbol)
+    if df is None:
+        return None
+    sliced = _slice_period(df, period)
+    return sliced if len(sliced) >= 2 else None
+
+
+# Komunikaty yfinance/Yahoo oznaczające trwały brak danych — ponawianie nic nie da.
+PERMANENT_FETCH_ERRORS = ("no data found", "quote not found", "possibly delisted")
+
+
+def _is_permanent_fetch_error(message: Optional[str]) -> bool:
+    text = (message or "").lower()
+    return any(token in text for token in PERMANENT_FETCH_ERRORS)
+
+
 def fetch_quote(ticker: str, period: str = "5d") -> dict:
-    """Pobiera surowe dane notowania jednej spółki z yfinance."""
+    """Pobiera surowe dane notowania jednej spółki z yfinance.
+
+    Dla indeksów GPW (STOOQ_INDEX_SYMBOLS), gdy Yahoo zwraca < 2 wierszy,
+    historia pochodzi ze Stooq (pole "source": "stooq")."""
     try:
         t = yf.Ticker(ticker)
         hist = t.history(period=period)
-        
+
         hist = clean_history(ticker, hist, t)
-        
+        source = "yahoo"
+        if len(hist) < 2:
+            stooq = _stooq_fallback_history(ticker, period)
+            if stooq is not None:
+                hist, source = stooq, "stooq"
+
         if hist.empty:
+            last_error = getattr(getattr(t, "_price_history", None), "_last_error", None)
+            if isinstance(last_error, str) and _is_permanent_fetch_error(last_error):
+                return {"symbol": ticker, "error": True, "permanent": True,
+                        "error_message": last_error}
             return {"symbol": ticker, "error": True}
         
         latest_close = hist["Close"].iloc[-1]
@@ -201,9 +321,12 @@ def fetch_quote(ticker: str, period: str = "5d") -> dict:
             "error": False,
             "data_date": str(latest_date),
             "is_stale": is_stale,
+            "source": source,
         }
     except Exception as e:
         logger.warning(f"Błąd pobierania {ticker}: {e}")
+        if _is_permanent_fetch_error(str(e)):
+            return {"symbol": ticker, "error": True, "permanent": True, "error_message": str(e)}
         return {"symbol": ticker, "error": True}
 
 
@@ -224,6 +347,13 @@ class TickerCache:
             if not result.get("error"):
                 self._cache[key] = result
                 return result
+            if result.get("permanent"):
+                # "No data found" / "Quote not found" / "possibly delisted" — błąd trwały.
+                logger.warning(
+                    f"{ticker}: brak danych w Yahoo ({result.get('error_message') or 'błąd trwały'}) "
+                    "— bez ponawiania, ticker do weryfikacji."
+                )
+                break
             if attempt < self.max_retries - 1:
                 wait = self.backoff * (attempt + 1)
                 logger.info(f"Re-trying {ticker} (attempt {attempt+1}/{self.max_retries}) in {wait}s...")
@@ -234,6 +364,7 @@ class TickerCache:
 
     def clear(self):
         self._cache.clear()
+        _STOOQ_CACHE.clear()
     
     def fetch_batch(self, tickers: list[str], period: str = "5d") -> dict:
         """Pobiera dane dla listy tickerów (wykorzystuje ThreadPoolExecutor oraz cache)."""
@@ -267,6 +398,15 @@ class TickerCache:
 GLOBAL_CACHE = TickerCache()
 
 
+def fetch_error_tickers() -> list[str]:
+    """Tickery, których notowanie w GLOBAL_CACHE zakończyło się błędem (do podsumowania CI)."""
+    return sorted({
+        quote.get("symbol") or key.rsplit("_", 1)[0]
+        for key, quote in list(GLOBAL_CACHE._cache.items())
+        if isinstance(quote, dict) and quote.get("error")
+    })
+
+
 def fetch_quote_cached(ticker: str, period: str = "5d") -> dict:
     """Pobiera dane notowania z użyciem cache."""
     return GLOBAL_CACHE.fetch(ticker, period)
@@ -277,8 +417,10 @@ def fetch_quotes_batch(tickers: list[str], period: str = "5d") -> dict:
     return GLOBAL_CACHE.fetch_batch(tickers, period)
 
 
-# Kandydaci na realny indeks WIG20 w yfinance (kolejność prób); fallback: proxy EPOL.
-WIG20_CANDIDATES = ["WIG20.WA", "^WIG20"]
+# Kandydaci na realny indeks WIG20 (kolejność prób); fallback: proxy EPOL.
+# WIG20.WA: Yahoo, a gdy Yahoo zwraca < 2 wierszy — historia ze Stooq.
+# "^WIG20" usunięty 02.12.2026: zawsze "No data found" i ~7 s ponowień.
+WIG20_CANDIDATES = ["WIG20.WA"]
 
 
 def resolve_wig20_ticker() -> tuple[str, str]:
@@ -286,11 +428,13 @@ def resolve_wig20_ticker() -> tuple[str, str]:
     I wielodniową historią, w razie niepowodzenia proxy EPOL.
 
     Sama cena nie wystarcza: WIG20.WA potrafi zwracać 1 wiersz historii (zmiana
-    dzienna 0.00%, brak 1T/YTD) — wtedy wolimy pełne dane z proxy EPOL."""
+    dzienna 0.00%, brak 1T/YTD). Wtedy fetch_quote/fetch_period_change biorą
+    historię ze Stooq; EPOL zostaje tylko, gdy zawiodą oba źródła."""
     for cand in WIG20_CANDIDATES:
         q = fetch_quote_cached(cand, period="5d")
         if not q.get("error") and q.get("price") and fetch_period_change(cand, "5d") is not None:
             return "WIG20", cand
+    record_degradation("wig20_epol", "WIG20: proxy EPOL (brak historii z Yahoo i Stooq)")
     return "WIG20 (Proxy EPOL)", "EPOL"
 
 
@@ -314,6 +458,10 @@ def fetch_period_change(ticker: str, period: str = "7d") -> Optional[float]:
     try:
         t = yf.Ticker(ticker)
         hist = clean_history(ticker, t.history(period=period), t)
+        if len(hist) < 2:
+            stooq = _stooq_fallback_history(ticker, period)
+            if stooq is not None:
+                hist = stooq
         if len(hist) >= 2:
             first = hist["Close"].iloc[0]
             last = hist["Close"].iloc[-1]
@@ -354,6 +502,7 @@ def fetch_nasdaq100_tickers() -> list[str]:
         logger.warning(f"Błąd pobierania składu NASDAQ-100 z Wiki: {e}. Używam fallbacku.")
     
     # Fallback w razie problemów z siecią
+    record_degradation("nasdaq_fallback", "NASDAQ-100: 20-tickerowy fallback zamiast składu z Wikipedii")
     return ["AAPL", "MSFT", "AMZN", "NVDA", "GOOGL", "META", "TSLA", "AVGO", "COST", "PEP",
             "AZN", "CSCO", "TMUS", "ADBE", "QCOM", "TXN", "AMGN", "INTC", "ISRG", "HON"]
 
@@ -912,19 +1061,28 @@ FRED_RELEASES = {
 }
 
 # Daty DECYZJI (ostatni dzień posiedzenia) wg oficjalnych harmonogramów:
-# FOMC: federalreserve.gov/monetarypolicy/fomccalendars.htm; RPP: nbp.pl (harmonogram 2026).
-# Do uzupełnienia o kolejny rok, gdy banki centralne opublikują harmonogramy.
+# FOMC: federalreserve.gov/monetarypolicy/fomccalendars.htm (2027: komunikat z 12.11.2026,
+#       posiedzenie 26-27.10.2027 jest strategiczne, bez decyzji — pominięte);
+# RPP: nbp.pl/polityka-pieniezna/rada-polityki-pienieznej/harmonogram-rpp/ (sierpień = niedecyzyjne).
+# Sprawdzono 02.12.2026. Uzupełnij o kolejny rok, gdy banki opublikują harmonogramy
+# (fetch_macro_calendar ostrzega w logu MACRO_CALENDAR_WARN_DAYS dni przed końcem listy).
 MACRO_MEETINGS = {
     "US": ("Decyzja FOMC ws. stop procentowych (Fed)", [
         "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17",
         "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
+        "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09",
+        "2027-07-28", "2027-09-15", "2027-11-17",
     ]),
     "PL": ("Decyzja RPP ws. stop procentowych (NBP)", [
         "2026-01-14", "2026-02-04", "2026-03-04", "2026-04-09",
-        "2026-05-06", "2026-06-10", "2026-07-08", "2026-09-02",
+        "2026-05-06", "2026-06-02", "2026-07-08", "2026-09-09",
         "2026-10-07", "2026-11-04", "2026-12-02",
+        "2027-01-13", "2027-02-03", "2027-03-03", "2027-04-07",
+        "2027-05-06", "2027-06-02", "2027-07-07", "2027-09-08",
+        "2027-10-06", "2027-11-04", "2027-12-08",
     ]),
 }
+MACRO_CALENDAR_WARN_DAYS = 45
 
 
 def fetch_macro_calendar(days_ahead: int = 10, countries: Optional[list[str]] = None) -> list[dict]:
@@ -972,8 +1130,12 @@ def fetch_macro_calendar(days_ahead: int = 10, countries: Optional[list[str]] = 
     for country, (name, dates) in MACRO_MEETINGS.items():
         if country not in countries:
             continue
-        if str(date_to)[:4] > max(dates)[:4]:
-            logger.warning("Kalendarz %s obejmuje dane do %s.", name, max(dates))
+        last = max(dates)
+        if last < str(date_from + timedelta(days=MACRO_CALENDAR_WARN_DAYS)):
+            logger.warning(
+                "Kalendarz '%s' kończy się %s — uzupełnij MACRO_MEETINGS o kolejny rok.",
+                name, last,
+            )
         for d in dates:
             if str(date_from) <= d <= str(date_to):
                 events.append({
@@ -1033,13 +1195,21 @@ def fetch_earnings_call_context(tickers: list[str], max_items: int = 2) -> dict:
                 raw_news = t.news or []
                 keywords = ("earnings call", "transcript", "guidance", "outlook", "results", "earnings")
                 for item in raw_news:
-                    content = item.get("content", {})
-                    title = content.get("title") or item.get("title", "")
-                    summary = content.get("summary", "")
-                    haystack = f"{title} {summary}".lower()
-                    if not any(keyword in haystack for keyword in keywords):
+                    try:
+                        content = item.get("content") or {}
+                        title = content.get("title") or item.get("title") or ""
+                        summary = content.get("summary") or ""
+                        haystack = f"{title} {summary}".lower()
+                        if not any(keyword in haystack for keyword in keywords):
+                            continue
+                        link = (
+                            item.get("link")
+                            or (content.get("clickThroughUrl") or {}).get("url")
+                            or (content.get("canonicalUrl") or {}).get("url")
+                        )
+                    except Exception as e:
+                        logger.warning(f"Pomijam wadliwy wpis newsów {ticker}: {e}")
                         continue
-                    link = item.get("link") or content.get("clickThroughUrl", {}).get("url") or content.get("canonicalUrl", {}).get("url")
                     items.append({
                         "title": title,
                         "summary": summary[:500] if summary else "",

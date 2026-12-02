@@ -167,14 +167,112 @@ def clean_history(ticker: str, hist: pd.DataFrame, t: Optional[yf.Ticker] = None
     return hist
 
 
+# ============================================================
+# Stooq — zapasowe źródło dziennej historii indeksów GPW
+# ============================================================
+# Yahoo zwraca dla WIG20.WA / MWIG40.WA / SWIG80.WA tylko 1 wiersz historii
+# (brak zmiany 1D/1T/YTD). Stooq udostępnia dzienny CSV bez klucza, ale bywa,
+# że zamiast CSV odsyła stronę HTML z wyzwaniem JS — wtedy traktujemy to jak błąd.
+STOOQ_INDEX_SYMBOLS = {
+    "WIG20.WA": "wig20",
+    "MWIG40.WA": "mwig40",
+    "SWIG80.WA": "swig80",
+}
+STOOQ_CSV_URL = "https://stooq.com/q/d/l/"
+STOOQ_TIMEOUT = (3, 6)  # (połączenie, odczyt) w sekundach
+_STOOQ_CACHE: dict[str, Optional[pd.DataFrame]] = {}
+
+
+def fetch_stooq_history(symbol: str) -> Optional[pd.DataFrame]:
+    """Dzienna historia (od 1 stycznia poprzedniego roku) ze Stooq albo None.
+
+    None, gdy odpowiedź nie jest CSV (np. HTML z wyzwaniem JS, "Brak danych"),
+    ma mniej niż 2 wiersze lub zapytanie się nie powiodło. Wynik (także None)
+    jest cache'owany na przebieg, żeby nie powtarzać timeoutów."""
+    if symbol in _STOOQ_CACHE:
+        return _STOOQ_CACHE[symbol]
+    result = None
+    today = warsaw_today()
+    params = {
+        "s": symbol,
+        "i": "d",
+        "d1": f"{today.year - 1}0101",
+        "d2": today.strftime("%Y%m%d"),
+    }
+    try:
+        resp = requests.get(STOOQ_CSV_URL, params=params, timeout=STOOQ_TIMEOUT,
+                            headers={"User-Agent": "Mozilla/5.0"})
+        resp.raise_for_status()
+        text = (resp.text or "").lstrip("﻿").lstrip()
+        content_type = (resp.headers.get("Content-Type") or "").lower()
+        if text.startswith("<") or "html" in content_type or not text.lower().startswith("date,"):
+            logger.warning(f"Stooq {symbol}: odpowiedź nie jest CSV (np. wyzwanie JS) — pomijam.")
+        else:
+            df = pd.read_csv(io.StringIO(text))
+            df.columns = [str(c).strip().capitalize() for c in df.columns]
+            if "Date" in df.columns and "Close" in df.columns:
+                df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+                df = df.dropna(subset=["Date", "Close"]).set_index("Date").sort_index()
+                if "Volume" not in df.columns:
+                    df["Volume"] = 0
+                df["Volume"] = df["Volume"].fillna(0)
+                if len(df) >= 2:
+                    result = df
+            if result is None:
+                logger.warning(f"Stooq {symbol}: za mało danych w CSV.")
+    except Exception as e:
+        logger.warning(f"Stooq {symbol}: błąd pobierania ({type(e).__name__}: {e}).")
+    _STOOQ_CACHE[symbol] = result
+    return result
+
+
+def _slice_period(df: pd.DataFrame, period: str) -> pd.DataFrame:
+    """Przycina dzienną historię do okresu w notacji yfinance (5d, 7d, 1mo, ytd, 1y)."""
+    if df is None or df.empty:
+        return df
+    last = df.index[-1]
+    p = (period or "").lower()
+    if p == "ytd":
+        return df[df.index.year == last.year]
+    m = re.fullmatch(r"(\d+)(d|mo|y)", p)
+    if not m:
+        return df
+    n, unit = int(m.group(1)), m.group(2)
+    days = {"d": n, "mo": 31 * n, "y": 366 * n}[unit]
+    if unit == "d" and n <= 5:
+        # yfinance "5d" = 5 ostatnich sesji
+        return df.iloc[-n:]
+    return df[df.index > last - pd.Timedelta(days=days)]
+
+
+def _stooq_fallback_history(ticker: str, period: str) -> Optional[pd.DataFrame]:
+    """Historia ze Stooq dla indeksów GPW z STOOQ_INDEX_SYMBOLS (None dla innych)."""
+    symbol = STOOQ_INDEX_SYMBOLS.get(ticker)
+    if not symbol:
+        return None
+    df = fetch_stooq_history(symbol)
+    if df is None:
+        return None
+    sliced = _slice_period(df, period)
+    return sliced if len(sliced) >= 2 else None
+
+
 def fetch_quote(ticker: str, period: str = "5d") -> dict:
-    """Pobiera surowe dane notowania jednej spółki z yfinance."""
+    """Pobiera surowe dane notowania jednej spółki z yfinance.
+
+    Dla indeksów GPW (STOOQ_INDEX_SYMBOLS), gdy Yahoo zwraca < 2 wierszy,
+    historia pochodzi ze Stooq (pole "source": "stooq")."""
     try:
         t = yf.Ticker(ticker)
         hist = t.history(period=period)
-        
+
         hist = clean_history(ticker, hist, t)
-        
+        source = "yahoo"
+        if len(hist) < 2:
+            stooq = _stooq_fallback_history(ticker, period)
+            if stooq is not None:
+                hist, source = stooq, "stooq"
+
         if hist.empty:
             return {"symbol": ticker, "error": True}
         
@@ -205,6 +303,7 @@ def fetch_quote(ticker: str, period: str = "5d") -> dict:
             "error": False,
             "data_date": str(latest_date),
             "is_stale": is_stale,
+            "source": source,
         }
     except Exception as e:
         logger.warning(f"Błąd pobierania {ticker}: {e}")
@@ -238,6 +337,7 @@ class TickerCache:
 
     def clear(self):
         self._cache.clear()
+        _STOOQ_CACHE.clear()
     
     def fetch_batch(self, tickers: list[str], period: str = "5d") -> dict:
         """Pobiera dane dla listy tickerów (wykorzystuje ThreadPoolExecutor oraz cache)."""
@@ -281,8 +381,10 @@ def fetch_quotes_batch(tickers: list[str], period: str = "5d") -> dict:
     return GLOBAL_CACHE.fetch_batch(tickers, period)
 
 
-# Kandydaci na realny indeks WIG20 w yfinance (kolejność prób); fallback: proxy EPOL.
-WIG20_CANDIDATES = ["WIG20.WA", "^WIG20"]
+# Kandydaci na realny indeks WIG20 (kolejność prób); fallback: proxy EPOL.
+# WIG20.WA: Yahoo, a gdy Yahoo zwraca < 2 wierszy — historia ze Stooq.
+# "^WIG20" usunięty 02.12.2026: zawsze "No data found" i ~7 s ponowień.
+WIG20_CANDIDATES = ["WIG20.WA"]
 
 
 def resolve_wig20_ticker() -> tuple[str, str]:
@@ -290,7 +392,8 @@ def resolve_wig20_ticker() -> tuple[str, str]:
     I wielodniową historią, w razie niepowodzenia proxy EPOL.
 
     Sama cena nie wystarcza: WIG20.WA potrafi zwracać 1 wiersz historii (zmiana
-    dzienna 0.00%, brak 1T/YTD) — wtedy wolimy pełne dane z proxy EPOL."""
+    dzienna 0.00%, brak 1T/YTD). Wtedy fetch_quote/fetch_period_change biorą
+    historię ze Stooq; EPOL zostaje tylko, gdy zawiodą oba źródła."""
     for cand in WIG20_CANDIDATES:
         q = fetch_quote_cached(cand, period="5d")
         if not q.get("error") and q.get("price") and fetch_period_change(cand, "5d") is not None:
@@ -318,6 +421,10 @@ def fetch_period_change(ticker: str, period: str = "7d") -> Optional[float]:
     try:
         t = yf.Ticker(ticker)
         hist = clean_history(ticker, t.history(period=period), t)
+        if len(hist) < 2:
+            stooq = _stooq_fallback_history(ticker, period)
+            if stooq is not None:
+                hist = stooq
         if len(hist) >= 2:
             first = hist["Close"].iloc[0]
             last = hist["Close"].iloc[-1]

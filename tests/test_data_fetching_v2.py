@@ -323,11 +323,11 @@ def test_get_index_tickers_v2_single_row_history_falls_back(monkeypatch):
 
 
 def test_gpw_radar_uses_current_tickers():
-    """02.12.2026: Santander Bank Polska -> Erste Bank Polska (EBP.WA), EEX.WA bez danych."""
+    """02.12.2026: pełny WIG20+mWIG40+sWIG80; Erste (EBP.WA) zamiast Santandera, Passus zamiast Bumechu."""
     radar = data_fetching.GPW_100_TICKERS
-    assert "EBP.WA" in radar
-    assert "SPL.WA" not in radar and "EEX.WA" not in radar
-    assert len(radar) == len(set(radar)) == 99
+    assert "EBP.WA" in radar and "PAS.WA" in radar
+    assert not {"SPL.WA", "EEX.WA", "BMC.WA"} & set(radar)
+    assert len(radar) == len(set(radar)) == 140
 
 
 # --- Stooq jako zapasowe źródło historii indeksów GPW (WIG20/mWIG40/sWIG80) ---

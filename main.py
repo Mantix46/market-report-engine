@@ -22,6 +22,8 @@ from report_fetcher import build_report
 from report_builder import DataQualityError, scan_watchlist
 from email_sender import send_report_email
 from market_calendar import market_status, warsaw_now
+from data_fetching import fetch_error_tickers
+import run_summary
 
 import logging
 
@@ -62,10 +64,16 @@ def load_config() -> dict:
     return config
 
 
+def _ci_summary(report, status: str) -> None:
+    """Podsumowanie dla GitHub Actions (no-op lokalnie)."""
+    run_summary.write_github_summary(report, fetch_error_tickers(), status)
+
+
 def generate_and_send(config: dict, send_email: bool = True) -> bool:
     """Generuje raport i opcjonalnie wysyła mailem."""
     
     now = warsaw_now()
+    run_summary.reset()
     sec_scan = scan_watchlist(persist=send_email)
     print(f"\n{'='*60}")
     print(f"  📊 Market Report Engine - {now.strftime('%d.%m.%Y %H:%M')}")
@@ -91,6 +99,8 @@ def generate_and_send(config: dict, send_email: bool = True) -> bool:
     except DataQualityError as e:
         # Awaria źródła danych — zamiast raportu pełnego "b/d" wysyłamy krótkie ostrzeżenie
         logger.error(f"Wstrzymano raport — problem z jakością danych: {e}")
+        run_summary.record_degradation("data_quality", f"Raport wstrzymany (DataQualityError): {e}")
+        _ci_summary(None, "raport wstrzymany — problem z jakością danych")
         if send_email:
             warning_md = (
                 f"# ⚠ Raport wstrzymany — problem z danymi\n\n"
@@ -138,9 +148,12 @@ def generate_and_send(config: dict, send_email: bool = True) -> bool:
                 logger.warning("SMTP przyjął raport. Zgłoszenia SEC mogą pojawić się ponownie.")
         else:
             logger.error("Wysyłka maila nie powiodła się.")
+            _ci_summary(report, "raport wygenerowany, wysyłka maila nieudana")
             return False
+        _ci_summary(report, "raport wygenerowany i wysłany")
     else:
         print("[2/2] Pominięto wysyłkę e-mail (--no-email)")
+        _ci_summary(report, "raport wygenerowany bez wysyłki (--no-email)")
     
     print(f"\n{'='*60}\n")
     return True

@@ -15,6 +15,7 @@ import sys
 import logging
 
 from market_calendar import warsaw_today
+from run_summary import record_degradation
 from sec_edgar import SecError, sec_budget, sec_get
 
 logger = logging.getLogger(__name__)
@@ -393,6 +394,15 @@ class TickerCache:
 GLOBAL_CACHE = TickerCache()
 
 
+def fetch_error_tickers() -> list[str]:
+    """Tickery, których notowanie w GLOBAL_CACHE zakończyło się błędem (do podsumowania CI)."""
+    return sorted({
+        quote.get("symbol") or key.rsplit("_", 1)[0]
+        for key, quote in list(GLOBAL_CACHE._cache.items())
+        if isinstance(quote, dict) and quote.get("error")
+    })
+
+
 def fetch_quote_cached(ticker: str, period: str = "5d") -> dict:
     """Pobiera dane notowania z użyciem cache."""
     return GLOBAL_CACHE.fetch(ticker, period)
@@ -420,6 +430,7 @@ def resolve_wig20_ticker() -> tuple[str, str]:
         q = fetch_quote_cached(cand, period="5d")
         if not q.get("error") and q.get("price") and fetch_period_change(cand, "5d") is not None:
             return "WIG20", cand
+    record_degradation("wig20_epol", "WIG20: proxy EPOL (brak historii z Yahoo i Stooq)")
     return "WIG20 (Proxy EPOL)", "EPOL"
 
 
@@ -487,6 +498,7 @@ def fetch_nasdaq100_tickers() -> list[str]:
         logger.warning(f"Błąd pobierania składu NASDAQ-100 z Wiki: {e}. Używam fallbacku.")
     
     # Fallback w razie problemów z siecią
+    record_degradation("nasdaq_fallback", "NASDAQ-100: 20-tickerowy fallback zamiast składu z Wikipedii")
     return ["AAPL", "MSFT", "AMZN", "NVDA", "GOOGL", "META", "TSLA", "AVGO", "COST", "PEP",
             "AZN", "CSCO", "TMUS", "ADBE", "QCOM", "TXN", "AMGN", "INTC", "ISRG", "HON"]
 

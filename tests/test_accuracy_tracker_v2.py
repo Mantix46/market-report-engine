@@ -145,3 +145,26 @@ def test_format_accuracy_section_includes_reason():
     assert "nietrafiona" in md
     assert "teza wzrostowa, a kurs spadł" in md
     assert "słabe wyniki" in md
+
+
+def test_model_column_is_backward_compatible(monkeypatch, tmp_path):
+    """Stary CSV bez kolumny model: wiersze zostają, nowe dostają model, stare pusty."""
+    tracker_path = tmp_path / "prediction_tracker.csv"
+    old_fields = [f for f in accuracy_tracker.PREDICTION_FIELDNAMES if f != "model"]
+    with tracker_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=old_fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerow(_prediction(date_value="2026-07-04"))
+    monkeypatch.setattr(accuracy_tracker, "get_predictions_file_path", lambda: str(tracker_path))
+    monkeypatch.setattr(accuracy_tracker, "warsaw_now", lambda: datetime(2026, 7, 11, 9, 0))
+
+    new = _prediction()
+    new["model"] = "gemini-4-hydrogen"
+    accuracy_tracker.save_predictions([new])
+    with tracker_path.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        rows = list(reader)
+        assert reader.fieldnames[-1] == "model"
+    assert {row["date"]: row["model"] for row in rows} == {
+        "2026-07-04": "", "2026-07-11": "gemini-4-hydrogen",
+    }

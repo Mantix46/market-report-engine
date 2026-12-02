@@ -20,11 +20,13 @@ DIRECTION_DOWN = "down"
 DIRECTION_NEUTRAL = "neutral"
 
 # Pełny schemat pliku prognoz (kolumny rozliczenia dopisywane przy ewaluacji).
-# Stare pliki bez tych kolumn wczytują się poprawnie (DictReader -> None).
+# Stare pliki bez tych kolumn wczytują się poprawnie (DictReader -> None),
+# a przy zapisie brakujące pola są puste (DictWriter restval="").
+# "model": model Gemini, który napisał prognozę (pusty dla reguł i starych wierszy).
 PREDICTION_FIELDNAMES = [
     "date", "ticker", "direction", "horizon_days", "base_price", "thesis", "source",
     "atr_pct", "confidence", "forecast_context", "evaluated_date", "realized_pct", "hit",
-    "reviewed_date", "outcome_explanation", "week_driver", "lesson",
+    "reviewed_date", "outcome_explanation", "week_driver", "lesson", "model",
 ]
 
 # Ile dni trzymamy historię prognoz w pliku

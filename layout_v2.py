@@ -525,10 +525,14 @@ def _sentiment_data_block(data: dict) -> str:
 # Renderer AI — HTTP i łańcuch modeli w gemini_client.py
 # ============================================================
 
-def _call_gemini_v2(prompt: str, api_key: str) -> str:
-    """Zwraca tekst Gemini. Wyjątek łapie report_builder i składa raport regułowy."""
-    text, _model_name = call_gemini(prompt, api_key)
-    return text
+def _call_gemini_v2(prompt: str, api_key: str) -> tuple[str, str]:
+    """Zwraca (tekst, model) z Gemini. Wyjątek łapie report_builder i składa raport regułowy."""
+    return call_gemini(prompt, api_key)
+
+
+def analysis_source_footer(source: str) -> str:
+    """Końcowa linia maila: kto napisał analizę (Gemini <model> / generator regułowy)."""
+    return f"> Źródło analizy: {source}"
 
 
 def _parse_ai_sections(text: str, headers: Optional[list] = None) -> dict:
@@ -624,13 +628,15 @@ def _ensure_saturday_feedback(data: dict) -> tuple[dict, dict]:
     return evaluation, feedback
 
 
-def _enrich_predictions(data: dict, predictions: list[dict], source: str) -> list[dict]:
-    """Dodaje ATR i kontekst wejściowy bez zmiany parsowalnego formatu raportu."""
+def _enrich_predictions(data: dict, predictions: list[dict], source: str,
+                        model: Optional[str] = None) -> list[dict]:
+    """Dodaje ATR, kontekst wejściowy i model AI bez zmiany parsowalnego formatu raportu."""
     for prediction in predictions:
         ticker = prediction.get("ticker")
         details = (data.get("portfolio_details") or {}).get(ticker, {}) or {}
         technicals = details.get("technicals") or {}
         prediction["source"] = source
+        prediction["model"] = prediction.get("model") or model or ""
         prediction["atr_pct"] = technicals.get("atr_pct")
         prediction["forecast_context"] = _prediction_context(data, ticker)
     return predictions
@@ -1083,7 +1089,7 @@ def _weekly_forecasts(data: dict, original: str, api_key: str) -> tuple[str, lis
     {earnings}
     """
     try:
-        response = _call_gemini_v2(prompt, api_key)
+        response, model_name = _call_gemini_v2(prompt, api_key)
         section = _parse_ai_sections(response, [PREDICTIONS_HEADER])[PREDICTIONS_HEADER]
         lines = [line.strip() for line in section.splitlines()[1:] if line.strip()]
         revised = extract_predictions_from_report(section, tickers, prices)
@@ -1095,6 +1101,8 @@ def _weekly_forecasts(data: dict, original: str, api_key: str) -> tuple[str, lis
         )
         if (len(lines) == len(revised) == len(tickers) and qualitative
                 and {p["ticker"] for p in revised} == set(tickers)):
+            for forecast in revised:
+                forecast["model"] = model_name
             return section, revised
         logger.warning("Gemini: niepełna aktualizacja sobotnich prognoz na podstawie SEC.")
     except Exception as exc:
@@ -1108,7 +1116,7 @@ def render_ai_report_v2(data: dict, api_key: str) -> str:
     is_saturday = data.get("is_saturday", False)
     headers = V2_AI_HEADERS + ([PREDICTION_REVIEW_HEADER, PREDICTIONS_HEADER] if is_saturday else [])
     prompt = _build_prompt_v2(data)
-    response_text = _call_gemini_v2(prompt, api_key)
+    response_text, model_name = _call_gemini_v2(prompt, api_key)
     ai_sections = _parse_ai_sections(response_text, headers)
     gemini_predictions = []
     if is_saturday:
@@ -1121,7 +1129,11 @@ def render_ai_report_v2(data: dict, api_key: str) -> str:
                 "Gemini nie wygenerował prognoz dla aktywnych spółek: " + ", ".join(missing)
             )
         ai_sections[PREDICTIONS_HEADER] = _render_predictions(data, gemini_predictions)
-    final_report = _assemble_report(data, ai_sections)
+    data["analysis_source"] = f"Gemini {model_name}"
+    data["analysis_model"] = model_name
+    final_report = _assemble_report(data, ai_sections) + "\n\n" + analysis_source_footer(
+        data["analysis_source"]
+    )
 
     # Zapis prognoz do trackera — tylko w sobotę, nie w podglądzie.
     if is_saturday and data.get("persist", True):
@@ -1131,7 +1143,7 @@ def render_ai_report_v2(data: dict, api_key: str) -> str:
         }
         technical_predictions = build_rule_based_predictions(baseline_details)
         _enrich_predictions(data, technical_predictions, "rule_based_pre_gemini")
-        _enrich_predictions(data, gemini_predictions, "gemini_report")
+        _enrich_predictions(data, gemini_predictions, "gemini_report", model=model_name)
         save_predictions(technical_predictions + gemini_predictions)
         record_prediction_reviews(extract_prediction_reviews(final_report))
     return final_report
@@ -1412,9 +1424,13 @@ def _basic_predictions(data: dict) -> str:
     return _render_predictions(data, predictions, fallback=True)
 
 
-def render_basic_report_v2(data: dict) -> str:
-    """Pełny raport v2 bez AI — te same sekcje deterministyczne, narracyjne z reguł."""
+def render_basic_report_v2(data: dict, reason: Optional[str] = None) -> str:
+    """Pełny raport v2 bez AI — te same sekcje deterministyczne, narracyjne z reguł.
+
+    reason trafia do stopki 'Źródło analizy: generator regułowy (<powód>)'."""
     logger.info("Layout v2: generowanie raportu regułowego (fallback bez AI)...")
+    data["analysis_source"] = f"generator regułowy ({reason})" if reason else "generator regułowy"
+    data["analysis_model"] = None
     ai_sections = {
         "## 1. Executive Summary": _basic_executive_summary(data).rstrip("\n"),
         "## 4. Monitoring spółek": _basic_monitoring(data).rstrip("\n"),
@@ -1428,4 +1444,6 @@ def render_basic_report_v2(data: dict) -> str:
         ai_sections[PREDICTION_REVIEW_HEADER] = review_md.rstrip("\n")
         if data.get("persist", True):
             record_prediction_reviews(extract_prediction_reviews(review_md))
-    return _assemble_report(data, ai_sections)
+    return _assemble_report(data, ai_sections) + "\n\n" + analysis_source_footer(
+        data["analysis_source"]
+    )

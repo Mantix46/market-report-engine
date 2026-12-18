@@ -71,7 +71,7 @@ RECIPIENT_EMAIL=adres_odbiorcy@example.com
 REPORT_TIME=07:30
 
 GEMINI_API_KEY=twoj_klucz
-GEMINI_MODEL=gemini-4-hydrogen
+GEMINI_MODEL=gemini-4-helium
 
 FRED_API_KEY=
 FMP_API_KEY=

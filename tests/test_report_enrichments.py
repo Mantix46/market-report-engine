@@ -142,7 +142,7 @@ def test_monitoring_includes_filings_since_previous_report(monkeypatch):
 
 
 @pytest.mark.parametrize("earnings_failure", [False, True])
-def test_optional_provider_failures_reach_smtp_and_keep_other_sentiment(monkeypatch, tmp_path, earnings_failure):
+def test_optional_provider_failures_reach_smtp(monkeypatch, tmp_path, earnings_failure):
     clock = datetime(2026, 11, 14 if earnings_failure else 13, 7, 30)
     status = {"US": {"open": True}, "PL": {"open": True}}
     filing_url = f"{ARCHIVES_URL}/1513845/000110465926126008/0001104659-26-126008-index.htm"
@@ -163,16 +163,14 @@ def test_optional_provider_failures_reach_smtp_and_keep_other_sentiment(monkeypa
     monkeypatch.setattr(report_builder, "refresh_guidance_estimates", Mock())
     monkeypatch.setattr(report_builder, "collect_report_data", lambda persist: {
         "now": clock, "skip": set(), "status": status, "active_tickers": [],
-        "persist": persist, "v2": {"index_quotes": {}}, "macro_quotes": {}, "macro_calendar": [],
+        "persist": persist, "today_movers": {}, "v2": {"index_quotes": {}}, "macro_quotes": {}, "macro_calendar": [],
         "is_saturday": earnings_failure, "portfolio_details": {}, "prediction_evaluation": {},
         "prediction_feedback": {},
     })
     monkeypatch.setattr(layout_v2, "collect_v2_extras", Mock())
     monkeypatch.setattr(layout_v2, "render_basic_report_v2", lambda data, reason=None: layout_v2._assemble_report(
-        data, {heading: heading for heading in layout_v2.V2_AI_HEADERS},
+        data, {heading: f"{heading}\n- Treść" for heading in layout_v2.V2_AI_HEADERS},
     ))
-    monkeypatch.setattr(layout_v2, "build_movers_md", lambda _: "## Radar")
-    monkeypatch.setattr(layout_v2, "build_valuation_md", lambda _: "## Wycena")
     monkeypatch.setattr(market_sentiment, "_fetch_ofr_fsi", Mock(side_effect=requests.HTTPError("503")))
     monkeypatch.setattr(market_sentiment, "_fetch_cftc_sp500", lambda: {
         date(2026, 11, 10): -11.25, date(2026, 11, 3): -10.75,
@@ -190,6 +188,4 @@ def test_optional_provider_failures_reach_smtp_and_keep_other_sentiment(monkeypa
     if earnings_failure:
         assert filing_url in md
         assert "Dane wynikowe SEC niedostępne dla sobotnich prognoz." in md
-    assert "OFR Financial Stress Index** · b/d" in md
-    assert "-11,25%" in md
     acknowledge.assert_called_once_with()

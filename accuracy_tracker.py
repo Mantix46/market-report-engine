@@ -561,63 +561,13 @@ def record_prediction_reviews(reviews: list[dict]) -> int:
 
 
 def format_accuracy_section(result: dict) -> str:
-    lines = ["### Trafnosc prognoz tygodniowych", ""]
+    """Jedna linia: ostatnie rozliczenie i łączna skuteczność prognoz Gemini."""
     result = result or {}
-    new_items = result.get("new") or []
-    total_evaluated = result.get("total_evaluated", 0)
-    total_hits = result.get("total_hits", 0)
-    pending = result.get("pending", 0)
-
-    if not total_evaluated and not new_items and not pending:
-        lines.append("*Brak dojrzalych prognoz do rozliczenia w tym raporcie.*")
-        lines.append("")
-        return "\n".join(lines)
-
+    new_items = [item for item in result.get("new") or [] if item.get("source") == "gemini_report"]
+    parts = []
     if new_items:
-        # Grupowanie po dacie prognozy (najnowsza sobota najpierw)
-        by_date: dict = {}
-        for item in new_items:
-            by_date.setdefault(item.get("prediction_date", "b/d"), []).append(item)
-        for pred_date in sorted(by_date.keys(), reverse=True):
-            items = by_date[pred_date]
-            date_hits = sum(1 for i in items if i.get("hit"))
-            lines.append(f"**Prognozy z {pred_date}** (rozliczone po 5 sesjach): {date_hits}/{len(items)} trafione")
-            for item in items[:8]:
-                verdict = "trafiona" if item.get("hit") else "nietrafiona"
-                threshold = item.get("threshold_pct")
-                threshold_txt = f" (prog ±{threshold:.1f}%)" if threshold is not None else ""
-                lines.append(
-                    f"- **{item['ticker']}**: {item['direction']} -> "
-                    f"{item['realized_pct']:+.2f}% na koniec horyzontu{threshold_txt}; {verdict}."
-                )
-                explanation = item.get("outcome_explanation") or ""
-                driver = item.get("week_driver") or ""
-                if explanation or driver:
-                    extra = explanation or "brak wyjaśnienia"
-                    if driver:
-                        extra += f" Przeważyło: {driver}"
-                    lines.append(f"  {extra}")
-            lines.append("")
-    else:
-        lines.append("*Brak nowych prognoz rozliczonych w tym tygodniu.*")
-        lines.append("")
-
-    if pending:
-        lines.append(f"*{pending} prognoz oczekuje jeszcze na zamkniecie horyzontu (np. po dniach swiatecznych).*")
-        lines.append("")
-
-    if total_evaluated:
-        pct = total_hits / total_evaluated * 100
-        lines.append(f"Skutecznosc lacznie (prognozy sobotnie): **{total_hits}/{total_evaluated}** ({pct:.0f}%).")
-        lines.append("")
-        matched = result.get("matched_sources") or {}
-        if matched:
-            lines.append("**Porównanie źródeł:**")
-            for source, item in sorted(matched.items()):
-                source_pct = item["hits"] / item["total"] * 100 if item["total"] else 0
-                sample_note = " — mała próba" if item["total"] < 20 else ""
-                lines.append(f"- {source}: {item['hits']}/{item['total']} ({source_pct:.0f}%){sample_note}")
-            lines.append("")
-        else:
-            lines.append("Brak wspólnych rozliczonych prognoz Gemini i modelu regułowego.")
-    return "\n".join(lines)
+        parts.append(f"ostatnio {sum(1 for item in new_items if item.get('hit'))}/{len(new_items)}")
+    total = (result.get("matched_sources") or {}).get("gemini_report") or {}
+    if total.get("total"):
+        parts.append(f"łącznie {total['hits']}/{total['total']} ({total['hits'] / total['total']:.0%})")
+    return f"**Trafność wcześniejszych prognoz:** {', '.join(parts) or 'brak nowych rozliczeń'}."

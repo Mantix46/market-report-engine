@@ -125,26 +125,14 @@ def test_extract_prediction_reviews_accepts_week_driver_and_colon():
     assert reviews[0]["verdict"] == "nietrafiona"
 
 
-def test_format_accuracy_section_includes_reason():
+def test_format_accuracy_section_is_one_line_about_gemini():
     md = accuracy_tracker.format_accuracy_section({
-        "new": [{
-            "prediction_date": "2026-07-11",
-            "ticker": "AMKR",
-            "direction": "up",
-            "realized_pct": -5.0,
-            "threshold_pct": 2.0,
-            "hit": False,
-            "outcome_explanation": "teza wzrostowa, a kurs spadł",
-            "week_driver": "słabe wyniki",
-        }],
-        "total_evaluated": 1,
-        "total_hits": 0,
-        "pending": 0,
-        "stats": {},
+        "new": [{"source": "gemini_report", "hit": True}, {"source": "gemini_report", "hit": False},
+                {"source": "rule_based_pre_gemini", "hit": True}],
+        "matched_sources": {"gemini_report": {"hits": 12, "total": 20}},
     })
-    assert "nietrafiona" in md
-    assert "teza wzrostowa, a kurs spadł" in md
-    assert "słabe wyniki" in md
+    assert md == "**Trafność wcześniejszych prognoz:** ostatnio 1/2, łącznie 12/20 (60%)."
+    assert "brak nowych rozliczeń" in accuracy_tracker.format_accuracy_section({})
 
 
 def test_model_column_is_backward_compatible(monkeypatch, tmp_path):

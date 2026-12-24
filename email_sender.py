@@ -26,11 +26,9 @@ logger = logging.getLogger(__name__)
 # Gmail nie ładuje własnych czcionek i często blokuje obrazki, dlatego używamy czcionek
 # systemowych, a wykresy rysujemy w HTML.
 
-SERIF = "Georgia, 'Noto Serif', serif"
-
-EMAIL_CSS = f"""
+EMAIL_CSS = """
 <style>
-    body {{
+    body {
         font-family: Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
         background-color: #0b0f17;
         color: #d5dbe5;
@@ -40,86 +38,82 @@ EMAIL_CSS = f"""
         font-size: 16px;
         line-height: 1.5;
         overflow-wrap: break-word;
-    }}
-    h1 {{
-        font-family: {SERIF};
-        background-color: #1d4ed8;
+    }
+    h1 {
         color: #ffffff;
-        margin: 0 0 12px;
-        padding: 20px 16px;
-        border-radius: 12px;
-        font-size: 25px;
+        margin: 0;
+        padding: 8px 16px 14px;
+        font-size: 24px;
         line-height: 1.2;
-    }}
-    .card {{
+    }
+    .card {
         background-color: #151b27;
         border-radius: 12px;
         margin: 0 0 12px;
         padding: 14px 16px 6px;
-    }}
-    h2 {{
-        font-family: {SERIF};
+    }
+    h2 {
         margin: 0 0 10px;
-        font-size: 20px;
+        font-size: 19px;
         line-height: 1.3;
-    }}
-    p {{
+    }
+    p {
         margin: 0 0 12px;
-    }}
-    table {{
+    }
+    table {
         border-collapse: collapse;
         width: 100%;
         margin: 0 0 12px;
         font-size: 16px;
         font-variant-numeric: tabular-nums;
-    }}
-    th {{
+    }
+    th {
         color: #94a0b4;
         padding: 2px 0 4px;
         font-size: 14px;
         font-weight: 400;
         text-align: left;
-    }}
-    td {{
+    }
+    td {
         padding: 6px 0;
         border-top: 1px solid #263042;
         white-space: nowrap;
-    }}
-    th + th, td + td {{
+    }
+    th + th, td + td {
         padding-left: 10px;
-    }}
-    td .up, td .down {{
+    }
+    td .up, td .down {
         padding: 2px 6px;
         border-radius: 6px;
-    }}
-    td .up {{
+    }
+    td .up {
         background-color: #12351f;
-    }}
-    td .down {{
+    }
+    td .down {
         background-color: #43191c;
-    }}
-    blockquote {{
+    }
+    blockquote {
         margin: 0 0 8px;
         color: #94a0b4;
         font-size: 14px;
-    }}
-    blockquote p {{
+    }
+    blockquote p {
         margin: 0;
-    }}
-    strong {{
+    }
+    strong {
         color: #ffffff;
-    }}
-    ul, ol {{
+    }
+    ul, ol {
         margin: 0 0 12px;
         padding-left: 20px;
-    }}
-    li {{
+    }
+    li {
         margin-bottom: 8px;
-    }}
-    a {{
+    }
+    a {
         color: #7cb7ff;
         text-decoration: underline;
-    }}
+    }
 </style>
 """
 

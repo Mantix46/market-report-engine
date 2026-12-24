@@ -135,16 +135,19 @@ Zmiana list wpływa na zakres raportu, czas działania i liczbę zapytań do zew
 
 Mail jest pisany pod telefon: jedna kolumna, tabele mają krótkie kolumny i nie wymagają przewijania w bok.
 
-1. **Skrót**: do 3 najważniejszych punktów.
-2. **Rynki**: indeksy, VIX, rentowność 10Y, USD/PLN i największe ruchy spoza portfela.
-3. **Spółki**: kurs i zmiana, a pod spodem jedno zdanie, gdy jest nowa informacja.
-4. **Newsy**: do 3 wiadomości makro, każda ze źródłem.
-5. **Na co patrzeć**: 3 najbliższe daty z kalendarza makro i wyników (do 14 dni).
-6. **Wycena i wskaźniki** (sobota): forward P/E, EV/EBITDA, FCF yield, RSI i odległość od SMA50.
-7. **Prognozy do weryfikacji** (sobota): jeden wiersz na spółkę i trafność wcześniejszych prognoz.
+1. **Skrót**: do 4 najważniejszych punktów.
+2. **Rynki**: indeksy i największe ruchy spoza portfela.
+3. **Spółki**: tabela kursów ze słupkami zmian, a pod nią ocena wpływu i do 3 zdań komentarza o spółkach z nową informacją.
+4. **Makro**: rentowność 10Y, USD/PLN i do 2 punktów o stopach, inflacji i gospodarce.
+5. **Sentyment**: wskaźnik VIX, jedno zdanie podsumowania oraz odczyty OFR i CFTC z datami.
+6. **Newsy**: do 2 wiadomości rynkowych, każda ze źródłem.
+7. **Na co patrzeć**: 3 najbliższe daty z kalendarza makro i wyników (do 14 dni).
+8. **Wycena i wskaźniki** (sobota): forward P/E, EV/EBITDA, FCF yield, RSI i odległość od SMA50.
+9. **Prognozy do weryfikacji** (sobota): jeden wiersz na spółkę i trafność wcześniejszych prognoz.
 
-Limity ustawiają `MAX_BULLETS`, `MAX_EVENT_DATES` i `MAX_WORDS` w `layout_v2.py`. Kod przycina tekst
-także wtedy, gdy Gemini napisze za dużo. Gemini cytuje źródła identyfikatorami, a linki wstawia kod.
+Ikony, kolory i wykresy (rysowane w HTML, bez obrazków) dodaje `email_sender.py`.
+Limity ustawiają stałe `MAX_*` w `layout_v2.py`. Kod przycina tekst
+także wtedy, gdy Gemini napisze za dużo. Gemini samo wybiera tematy i interpretuje wpływ, ale fakty bierze tylko z danych, a domysły oznacza. Źródła cytuje identyfikatorami, a linki wstawia kod.
 
 ## SEC, wyniki i sentyment
 
@@ -152,7 +155,7 @@ także wtedy, gdy Gemini napisze za dużo. Gemini cytuje źródła identyfikator
 - Sekcja **Spółki** linkuje nowe 8-K, 10-K, 10-Q, 6-K i 20-F, także złożone po poprzednim wydaniu. Pozostałe formularze (np. Form 4) trafiają do analizy Gemini i pojawiają się w mailu tylko wtedy, gdy są istotne. Zgłoszenia spółek z `SEC_TICKERS` spoza portfela mają osobną linię. Stan dostarczenia aktualizuje się po akceptacji maila przez SMTP.
 - Gemini otrzymuje krótkie wyciągi z oficjalnych dokumentów EDGAR i dostępnych załączników HTML. Przy niedostępnej treści raport korzysta z metadanych formularza. Monitoring uwzględnia także zakupy i sprzedaż akcji z kodami P/S z formularzy Form 4 zgłoszonych w ostatnich siedmiu dniach. Dane SEC mogą pokrywać się z agregatem Yahoo Finance za 90 dni.
 - SEC Company Facts i załączniki EDGAR dostarczają wyników i guidance. Raport przytacza istotne dane przy świeżej publikacji. W sobotę Gemini dodatkowo analizuje wyniki z ostatnich siedmiu dni i wyjaśnia ich możliwy wpływ na kierunek kursu. Porównywalny konsensus pochodzi z FMP lub historycznych szacunków EPS w Yahoo Finance. [API SEC](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) · [FMP Earnings](https://site.financialmodelingprep.com/developer/docs/stable/earnings-company) · [FMP Analyst Estimates](https://site.financialmodelingprep.com/developer/docs/stable/financial-estimates)
-- Sentyment obejmuje dzienny indeks stresu OFR z opóźnieniem dwóch dni roboczych i udział pozycji netto funduszy lewarowanych w kontraktach S&P 500 w open interest. Gemini uwzględnia te sygnały w sobotnich prognozach, a w Skrócie tylko przy wyraźnej zmianie. Niedostępność SEC jest widoczna w raporcie, a brak wskaźnika sentymentu w logu. [OFR](https://www.financialresearch.gov/financial-stress-index/) · [CFTC](https://publicreporting.cftc.gov/Commitments-of-Traders/TFF-Futures-Only/gpe5-46if)
+- Sentyment obejmuje dzienny indeks stresu OFR z opóźnieniem dwóch dni roboczych i udział pozycji netto funduszy lewarowanych w kontraktach S&P 500 w open interest. Gemini uwzględnia te sygnały w sekcji **Sentyment** i w sobotnich prognozach. Niedostępność SEC jest widoczna w raporcie, a brak wskaźnika sentymentu w logu. [OFR](https://www.financialresearch.gov/financial-stress-index/) · [CFTC](https://publicreporting.cftc.gov/Commitments-of-Traders/TFF-Futures-Only/gpe5-46if)
 - Prognozy tygodniowe mają w mailu kierunek, pewność i tezę. Pełne uzasadnienie (katalizatory, ryzyka, warunki unieważnienia) zapisuje `prediction_tracker.csv`.
 
 ## GitHub Actions

@@ -216,7 +216,7 @@ def test_saturday_basic_report(sample_data, monkeypatch):
     md = layout_v2.render_basic_report_v2(sample_data)
     assert md.startswith("# Tydzień na rynkach · 11.07")
     assert "| S&P 500 | 6,100.00 | **+1.20%** |" in md
-    assert "**MU** · 100.00 USD · **-4.20%**" in md
+    assert "| **MU** | 100.00 USD | **-4.20%** |" in md
     assert "| **MU** | 12.5 | 8.1 | 4.6% | 55 | +2.0% |" in md
     assert "| **XTB** | b/d | b/d | b/d | b/d | b/d |" in md
     assert "- **MU** ▲ wzrost · RSI 55 przy trendzie wzrostowym" in md
@@ -398,7 +398,7 @@ def test_enrich_predictions_sets_model(sample_data):
 def test_markets_table_is_narrow_and_handles_missing_quotes(sample_data):
     md = layout_v2.build_markets_md(sample_data)
     assert "| S&P 500 | 6,100.00 | **+0.80%** |" in md
-    assert "| VIX | 14.20 | **-0.50%** |" in md
+    assert "VIX" not in md  # jest w Sentymencie
     assert "| WIG20 | b/d | b/d |" in md
     assert all(line.count("|") == 4 for line in md.splitlines() if line.startswith("|"))
     assert "AIXA.DE +6.00% · NVDA +5.00% · INTC -4.00% · KGH +3.00%" in md
@@ -428,7 +428,7 @@ def test_basic_report_is_short_and_uses_only_fresh_news(sample_data):
     }
     md = layout_v2.render_basic_report_v2(sample_data)
     headers = [line for line in md.splitlines() if line.startswith("## ")]
-    assert headers == ["## Skrót", "## Rynki", "## Spółki", "## Newsy", "## Na co patrzeć"]
+    assert headers == ["## Skrót", "## Rynki", "## Spółki", "## Makro", "## Sentyment", "## Newsy", "## Na co patrzeć"]
     assert md.startswith("# Raport rynkowy · śr. 08.07")
     assert "Nowa fabryka [Reuters](https://example.com/new)" in md
     assert "Fed bez zmian [CNBC](https://example.com/fed)" in md
@@ -445,6 +445,8 @@ def test_ai_report_enforces_limits_and_resolves_sources(sample_data, monkeypatch
         return "\n".join([
             "## Skrót", *[f"- Punkt {i} {long_sentence}" for i in range(6)],
             "## Spółki", "- MU: Wyniki powyżej prognoz [Z1].", "- XTB.WA: brak nowych informacji.",
+            "## Makro", "- Inflacja spada.", "- Dane słabsze.", "- Trzeci punkt.",
+            "## Sentyment", "- Rynek jest spokojny.",
             "## Newsy", "- **Fed:** bez zmian [Z99]", "- **Ropa:** drożeje [link](https://evil.example)",
         ]), "gemini-test"
 
@@ -453,11 +455,13 @@ def test_ai_report_enforces_limits_and_resolves_sources(sample_data, monkeypatch
 
     assert "https://example.com/mu" not in prompts[0] and "Micron beats estimates | [Z1]" in prompts[0]
     assert "Wyniki powyżej prognoz. [Reuters](https://example.com/mu)" in md
-    assert "Punkt 2" in md and "Punkt 3" not in md
+    assert "Punkt 3" in md and "Punkt 4" not in md
     assert all(len(line.split()) <= layout_v2.MAX_WORDS + 2 for line in md.splitlines() if "Punkt" in line)
     assert "evil.example" not in md and "Z99" not in md
     assert "## Newsy" not in md  # żaden punkt nie ma znanego źródła
-    assert "**XTB** · 70.00 PLN · **-2.50%**" in md and "brak nowych" not in md
+    assert "Dane słabsze." in md and "Trzeci punkt" not in md
+    assert "Rynek jest spokojny." in md
+    assert "| **XTB** | 70.00 PLN | **-2.50%** |" in md and "brak nowych" not in md
 
 
 def test_ai_report_without_summary_falls_back(sample_data, monkeypatch):
@@ -492,3 +496,51 @@ def test_key_filings_are_never_dropped(sample_data):
     assert "**Zgłoszenia spoza portfela:** NBIS [SEC 6-K](https://www.sec.gov/a3)" in without_note
     assert "sec.gov/a2" not in without_note
     assert "> Braki danych: SEC HTTP 503." in layout_v2.render_basic_report_v2(sample_data)
+
+
+def test_macro_shows_yield_change_in_basis_points(sample_data):
+    sample_data["macro_quotes"]["US 10Y Treasury"] = {"price": 4.10, "change_pct": 2.5, "error": None}
+    sample_data["macro_quotes"]["USD/PLN"] = {"price": None, "error": "fail"}
+    md = layout_v2.build_macro_md(sample_data, "")
+    assert "**Rentowność 10Y USA** 4.10% (+10 pb w dzień)" in md
+    assert "**USD/PLN** b/d" in md
+
+
+def test_sentiment_is_compact_and_dated(sample_data):
+    day = sample_data["now"].date()
+    sample_data["market_sentiment"] = {
+        "ofr_fsi": {"value": -1.954, "date": day, "is_stale": False},
+        "cftc_sp500": {"value": -13.21, "date": day, "is_stale": True},
+    }
+    md = layout_v2.build_sentiment_md(sample_data, "## Sentyment\n- Rynek jest spokojny.\n- Drugi punkt.")
+    assert "**VIX 14.20** · spokój (-0.50%)" in md
+    assert "Rynek jest spokojny." in md and "Drugi punkt" not in md
+    assert "**Stres finansowy (OFR):** -1.95, poniżej średniej (08.07)" in md
+    assert "przewaga pozycji krótkich, 13.2% kontraktów (08.07, odczyt opóźniony)" in md
+    sample_data.update(macro_quotes={}, market_sentiment={})
+    assert layout_v2.build_sentiment_md(sample_data, "") == ""
+
+
+def test_stale_quote_is_marked(sample_data):
+    sample_data["portfolio_details"]["MU"]["quote"]["is_stale"] = True
+    md = layout_v2.build_companies_md(sample_data, "")
+    assert "| **MU** | 100.00 USD* |" in md
+    assert "Kurs z wcześniejszej sesji." in md
+    sample_data["portfolio_details"]["MU"]["quote"]["is_stale"] = False
+    assert "wcześniejszej sesji" not in layout_v2.build_companies_md(sample_data, "")
+
+
+def test_company_notes_keep_impact_and_share_word_budget(sample_data):
+    sample_data["active_tickers"] = ["MU", "AVGO", "NBIS", "FPS", "XTB.WA"]
+    long_text = "słowo " * 100
+    notes = layout_v2._company_notes(sample_data, "\n".join([
+        "- MU | pozytywny | Popyt rośnie. [Reuters](https://example.com/mu)",
+        f"- AVGO | negatywny | {long_text}", f"- NBIS | neutralny | {long_text}",
+        f"- FPS | negatywny | {long_text}", f"- XTB | {long_text}",
+    ]))
+    assert notes["MU"] == "🟢 wpływ pozytywny\nPopyt rośnie. [Reuters](https://example.com/mu)"
+    assert notes["AVGO"].startswith("🔴 wpływ negatywny\n")
+    words = {ticker: note.count("słowo") for ticker, note in notes.items()}
+    assert words["AVGO"] == layout_v2.MAX_COMPANY_WORDS
+    assert words["XTB.WA"] == layout_v2.MIN_COMPANY_WORDS
+    assert layout_v2._company_notes(sample_data, "- MU | brak\n- NBIS: brak nowych informacji.") == {}

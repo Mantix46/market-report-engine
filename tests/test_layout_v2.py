@@ -217,6 +217,8 @@ def test_saturday_basic_report(sample_data, monkeypatch):
     assert md.startswith("# Tydzień na rynkach · 11.07")
     assert "| S&P 500 | 6,100.00 | **+1.20%** |" in md
     assert "**MU** · 100.00 USD · **-4.20%**" in md
+    assert "| **MU** | 12.5 | 8.1 | 4.6% | 55 | +2.0% |" in md
+    assert "| **XTB** | b/d | b/d | b/d | b/d | b/d |" in md
     assert "- **MU** ▲ wzrost · RSI 55 przy trendzie wzrostowym" in md
     assert "Trafność wcześniejszych prognoz" in md
     assert layout_v2.PREDICTION_REVIEW_HEADER not in md
@@ -277,6 +279,7 @@ def test_saturday_basic_report_persist_saves(sample_data, monkeypatch):
 def test_non_saturday_has_no_saturday_sections(sample_data):
     md = layout_v2.render_basic_report_v2(sample_data)
     assert "Prognozy do weryfikacji" not in md
+    assert "Wycena i wskaźniki" not in md
 
 
 def test_insider_lines_avoid_zero_million_and_label_plan():

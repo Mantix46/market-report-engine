@@ -73,7 +73,9 @@ EMAIL_CSS = """
         border-top: 1px solid #21262d;
     }
     th + th, td + td {
-        padding-left: 12px;
+        padding-left: 10px;
+    }
+    td {
         white-space: nowrap;
     }
     blockquote {

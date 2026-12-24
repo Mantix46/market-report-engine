@@ -9,7 +9,8 @@ Kolejność w mailu:
  3. Spółki           (kurs i zmiana + jedno zdanie AI, gdy jest nowa informacja)
  4. Newsy            (AI, maks. 3, zawsze ze źródłem)
  5. Na co patrzeć    (maks. 3 najbliższe daty)
- 6. Prognozy         (tylko sobota, jeden wiersz na spółkę)
+ 6. Wycena           (tylko sobota, 5 wskaźników na spółkę)
+ 7. Prognozy         (tylko sobota, jeden wiersz na spółkę)
 
 Limity długości egzekwuje kod (_clip, _bullets), a nie sam prompt.
 Pełne uzasadnienia prognoz trafiają do prediction_tracker.csv, nie do maila.
@@ -319,6 +320,27 @@ def build_companies_md(data: dict, section: str) -> str:
     if others:
         blocks.append("**Zgłoszenia spoza portfela:** " + " · ".join(others))
     return "\n\n".join(blocks)
+
+
+def build_valuation_md(data: dict) -> str:
+    """Sobotnia tabela wyceny i techniki. Kolumny są krótkie, żeby mieściły się na telefonie."""
+    def number(value, pattern):
+        return "b/d" if value is None else format(value, pattern)
+
+    lines = ["## Wycena i wskaźniki", "", "| | P/E | EV/ EBITDA | FCF | RSI | SMA50 |",
+             "|:---|---:|---:|---:|---:|---:|"]
+    for ticker in data["active_tickers"]:
+        details = data["portfolio_details"].get(ticker) or {}
+        fund, tech = details.get("fundamentals") or {}, details.get("technicals") or {}
+        fcf, sma50 = fund.get("fcf_yield_pct"), tech.get("price_vs_sma50")
+        lines.append(
+            f"| **{_short_ticker(ticker)}** | {number(fund.get('forward_pe'), '.1f')} "
+            f"| {number(fund.get('ev_to_ebitda'), '.1f')} | {number(fcf, '.1f')}{'%' if fcf is not None else ''} "
+            f"| {number(tech.get('rsi_14'), '.0f')} | {number(sma50, '+.1f')}{'%' if sma50 is not None else ''} |"
+        )
+    lines.extend(["", "> P/E liczone od prognozowanych zysków. FCF: wolna gotówka do wartości rynkowej. "
+                      "RSI: powyżej 70 wykupienie, poniżej 30 wyprzedanie. SMA50: odległość kursu od średniej z 50 sesji."])
+    return "\n".join(lines)
 
 
 def _radar_rows(data: dict) -> list:
@@ -865,7 +887,10 @@ def _assemble_report(data: dict, ai_sections: dict) -> str:
             parts.append("\n".join([header, "", *(f"- {_clip(item)}" for item in items)]))
         if header == SUMMARY_HEADER:
             parts.extend([build_markets_md(data), build_companies_md(data, ai_sections[COMPANIES_HEADER])])
-    parts.extend([build_events_md(data), ai_sections.get(PREDICTIONS_HEADER, "")])
+    parts.append(build_events_md(data))
+    if data.get("is_saturday"):
+        parts.append(build_valuation_md(data))
+    parts.append(ai_sections.get(PREDICTIONS_HEADER, ""))
     warnings = data["sec_scan"].warnings if data.get("sec_scan") else []
     if warnings:
         more = f" (+{len(warnings) - 2})" if len(warnings) > 2 else ""

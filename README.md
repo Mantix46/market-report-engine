@@ -133,14 +133,15 @@ Zmiana list wpływa na zakres raportu, czas działania i liczbę zapytań do zew
 
 ## Układ raportu
 
-Mail jest pisany pod telefon: jedna kolumna, najszersza tabela ma trzy wąskie kolumny.
+Mail jest pisany pod telefon: jedna kolumna, tabele mają krótkie kolumny i nie wymagają przewijania w bok.
 
 1. **Skrót**: do 3 najważniejszych punktów.
 2. **Rynki**: indeksy, VIX, rentowność 10Y, USD/PLN i największe ruchy spoza portfela.
 3. **Spółki**: kurs i zmiana, a pod spodem jedno zdanie, gdy jest nowa informacja.
 4. **Newsy**: do 3 wiadomości makro, każda ze źródłem.
 5. **Na co patrzeć**: 3 najbliższe daty z kalendarza makro i wyników (do 14 dni).
-6. **Prognozy do weryfikacji** (sobota): jeden wiersz na spółkę i trafność wcześniejszych prognoz.
+6. **Wycena i wskaźniki** (sobota): forward P/E, EV/EBITDA, FCF yield, RSI i odległość od SMA50.
+7. **Prognozy do weryfikacji** (sobota): jeden wiersz na spółkę i trafność wcześniejszych prognoz.
 
 Limity ustawiają `MAX_BULLETS`, `MAX_EVENT_DATES` i `MAX_WORDS` w `layout_v2.py`. Kod przycina tekst
 także wtedy, gdy Gemini napisze za dużo. Gemini cytuje źródła identyfikatorami, a linki wstawia kod.

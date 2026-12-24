@@ -75,7 +75,7 @@ def test_monitoring_uses_verified_breakouts_for_reporting_period():
     assert signals(data, quote, technicals) == ["2026-07-08 Spadek pod dolną wstęgę Bollingera"]
 
 
-def test_monitoring_fallback_surfaces_company_facts_and_estimates():
+def test_company_block_surfaces_facts_and_estimates():
     data = {
         "now": datetime(2026, 7, 11, 7, 30),
         "is_saturday": True,
@@ -92,11 +92,10 @@ def test_monitoring_fallback_surfaces_company_facts_and_estimates():
         "v2": {"analyst_recs": {"MU": {"price_targets": {"mean": 120}}}},
     }
 
-    report = layout_v2._basic_monitoring(data)
-    assert "5 sesji: +2.30%" in report
-    assert "marża operacyjna" not in report and "EBITDA" not in report
-    assert "szacunki analityków" in report
-    assert "Szacowany termin wyników wg Yahoo Finance · od 2026-07-18" in report
-    assert "SMA50" not in report and "RSI" not in report
-    assert "SMA50" in layout_v2._company_data_block(data)
-    assert "potwierdzone wybicie:" not in layout_v2._company_data_block(data)
+    block = layout_v2._company_data_block(data)
+    assert "zmiana 5 sesji: 2.3%" in block
+    assert "marża operacyjna" not in block and "EBITDA" not in block
+    assert "szacunki analityków" in block
+    assert "Szacowany termin wyników wg Yahoo Finance · od 2026-07-18" in block
+    assert "SMA50" in block
+    assert "potwierdzone wybicie:" not in block

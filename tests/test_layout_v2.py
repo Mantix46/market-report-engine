@@ -65,7 +65,7 @@ def sample_data():
             "sc_losers": [],
         },
         "news_data": {"MU": [{"publisher": "Reuters", "title": "Micron beats estimates",
-                              "url": "https://example.com/mu"}]},
+                              "date": "2026-07-08 05:10", "url": "https://example.com/mu"}]},
         "last_snapshots": {},
         "v2": {
             "index_tickers": {"S&P 500": "^GSPC", "WIG20": "WIG20.WA"},
@@ -74,8 +74,7 @@ def sample_data():
                 "WIG20": {"price": 2600.0, "change_pct": None, "error": "fail"},
             },
             "index_periods": {
-                "S&P 500": {"weekly": 1.2, "ytd": 15.3},
-                "WIG20": {"weekly": None, "ytd": None},
+                "S&P 500": 1.2,
             },
             "analyst_recs": {
                 "MU": {"rec_summary": {"strong_buy": 10, "buy": 20, "hold": 5},
@@ -87,15 +86,6 @@ def sample_data():
             },
         },
     }
-
-
-def test_benchmarks_table(sample_data):
-    md = layout_v2.build_benchmarks_md(sample_data)
-    assert md.startswith("## 2. Benchmarki rynkowe")
-    assert "| **S&P 500** | 6,100.00 |" in md
-    assert "**+1.20%**" in md and "**+15.30%**" in md
-    # indeks z błędem -> cały wiersz b/d
-    assert "| **WIG20** | b/d | b/d | b/d | b/d |" in md
 
 
 @pytest.mark.parametrize("saturday", [False, True])
@@ -131,7 +121,7 @@ def test_earnings_are_used_only_in_saturday_forecast(sample_data, monkeypatch, s
     def gemini(prompt, api_key):
         prompts.append(prompt)
         assert api_key == "mock-key"
-        sections = "\n\n".join(f"{heading}\nTreść" for heading in layout_v2.V2_AI_HEADERS)
+        sections = "\n\n".join(f"{heading}\n- Treść" for heading in layout_v2.V2_AI_HEADERS)
         if len(prompts) == 2:
             return forecasts.replace("malejący stres sprzyja popytowi na akcje",
                                      "mocniejsze wyniki mogą poprawić oczekiwania inwestorów"), "gemini-3.5-flash"
@@ -142,12 +132,7 @@ def test_earnings_are_used_only_in_saturday_forecast(sample_data, monkeypatch, s
     monkeypatch.setattr(layout_v2, "_call_gemini_v2", gemini)
     ai_report = layout_v2.render_ai_report_v2(sample_data, "mock-key")
     for report in (ai_report, layout_v2.render_basic_report_v2(sample_data)):
-        assert "## SEC EDGAR" in report
-        assert ("Publikacje wynikowe emitenta zagranicznego" in report) is saturday
-        assert "## Wyniki spółek" not in report
         assert "2,5 mld USD" not in report
-        sentiment = report.split("## 9. Sentyment", 1)[1].split("## 10. Watchlist", 1)[0]
-        assert "OFR Financial Stress Index" in sentiment
     assert len(prompts) == (2 if saturday else 1)
     assert all("OFR Financial Stress Index" in prompt and "CFTC COT" in prompt for prompt in prompts)
     assert "2,5 mld USD" not in prompts[0]
@@ -175,118 +160,34 @@ def test_monitoring_uses_only_current_company_filings_and_reported_figures(sampl
     sample_data.update(earnings=[entry], monitoring_filings=[])
     assert "2,5 mld USD" not in layout_v2._company_data_block(sample_data)
     assert "ROE" not in layout_v2._company_data_block(sample_data)
-    assert "szacunki analityków" in layout_v2._basic_monitoring(sample_data)
+    assert "szacunki analityków" in layout_v2._company_data_block(sample_data)
 
     sample_data["monitoring_filings"] = [filing]
-    for section in (layout_v2._company_data_block(sample_data), layout_v2._basic_monitoring(sample_data)):
-        assert "SEC EDGAR" in section
-        assert "Wyniki i sytuacja finansowa" in section
-        assert "Quarterly results" in section
-        assert "2,5 mld USD" in section
-
-
-def test_macro_section_emoji_and_today_prefix(sample_data):
-    md = layout_v2.build_macro_md(sample_data)
-    assert md.startswith("## 3. Makroekonomia")
-    assert "🔴" in md
-    assert "**DZIŚ** **2026-07-08**" in md
-    assert "VIX | 14.20" in md
-
-
-def test_basic_macro_top5(sample_data):
-    md = layout_v2._basic_macro_top5(sample_data)
-    assert md.startswith("## 5. Top 5 wydarzeń makro")
-    assert "🔴" in md
-    assert "**DZIŚ** **2026-07-08**" in md  # prefiks dla dzisiejszej daty
-    # max 5 pozycji
-    assert sum(1 for line in md.splitlines() if line.startswith("- ")) <= 5
-
-
-def test_basic_macro_top5_high_impact_first(sample_data):
-    sample_data["macro_calendar"] = [
-        {"date": "2026-07-09", "country": "US", "event": "Niska waga",
-         "impact": "low", "source": "fred"},
-        {"date": "2026-07-10", "country": "US", "event": "CPI",
-         "impact": "high", "source": "fred"},
-    ]
-    md = layout_v2._basic_macro_top5(sample_data)
-    bullets = [line for line in md.splitlines() if line.startswith("- ")]
-    assert "CPI" in bullets[0]  # high-impact przed low mimo późniejszej daty
+    section = layout_v2._company_data_block(sample_data)
+    for expected in ("SEC EDGAR", "Wyniki i sytuacja finansowa", "Quarterly results", "2,5 mld USD"):
+        assert expected in section
 
 
 def test_macro_news_block_excludes_portfolio(sample_data):
     sample_data["news_data"]["^GSPC"] = [
-        {"publisher": "Bloomberg", "title": "Fed signals pause", "url": "https://example.com/fed"}
+        {"publisher": "Bloomberg", "title": "Fed signals pause", "date": "2026-07-08", "url": "https://example.com/fed"}
     ]
     block = layout_v2._macro_news_block(sample_data)
     assert "Fed signals pause" in block
     assert "Micron beats estimates" not in block  # MU jest w portfelu
 
 
-def test_movers_section(sample_data):
-    md = layout_v2.build_movers_md(sample_data)
-    assert md.startswith("## 6. Radar rynkowy -- Największe ruchy dnia")
-    assert md.count("| **") == 4
-    assert "Wolumen vs poprzednie sesje" in md
-    assert "$200.00" in md and "+5.00%" in md
-    assert "150.00 PLN" in md
-    assert "| 25.00 |" in md  # ticker EU bez znaku $
-
-
-def test_valuation_table(sample_data):
-    md = layout_v2.build_valuation_md(sample_data)
-    assert "## 8. Wycena i technika" in md
-    assert "| **MU** | 12.50 | 8.10 | 4.6% |" in md
-    assert "Trailing P/E" not in md
-    sample_data["is_saturday"] = True
-    md = layout_v2.build_valuation_md(sample_data)
-    assert "| **MU** | 12.50 | b/d | 8.10 | 1.20 | 3.30 | 4.6% | 23.0% | 0.80 | 31.0% |" in md
-    assert "RSI 55.0 · vs SMA50 +2.0% · MACD wzrostowy" in md
-    # spółka bez fundamentów -> b/d wszędzie, bez wyjątku
-    assert "| **XTB.WA** | b/d |" in md
-
-
 def test_parse_ai_sections_roundtrip():
     text = "\n".join(f"{h}\ntreść {i}" for i, h in enumerate(layout_v2.V2_AI_HEADERS))
     sections = layout_v2._parse_ai_sections(text)
     assert set(sections) == set(layout_v2.V2_AI_HEADERS)
-    assert sections["## 7. Ryzyka"].startswith("## 7. Ryzyka")
+    assert sections["## Newsy"].startswith("## Newsy")
 
 
 def test_parse_ai_sections_missing_header_raises():
-    text = "## 1. Executive Summary\ncoś\n## 7. Ryzyka\ncoś"
+    text = "## Skrót\ncoś\n## Newsy\ncoś"
     with pytest.raises(ValueError, match="brak wymaganej sekcji"):
         layout_v2._parse_ai_sections(text)
-
-
-def test_executive_summary_includes_recent_news_and_five_points(sample_data):
-    article = {"title": "Dzisiejsza informacja", "url": "https://example.com/today",
-               "date": "2026-07-08 06:30"}
-    sample_data["news_data"]["MU"] = [
-        article, {**article, "title": "Powtórzenie"},
-        {"title": "Wczorajsza informacja", "url": "https://example.com/yesterday", "date": "2026-07-07"},
-        {"title": "Stara informacja", "url": "https://example.com/old", "date": "2026-06-30"},
-    ]
-
-    summary = layout_v2._basic_executive_summary(sample_data)
-
-    assert sum(line.startswith("- ") for line in summary.splitlines()) == 5
-    assert "Dzisiejsza informacja" in summary
-    assert "Wczorajsza informacja" in summary
-    assert "Powtórzenie" not in summary
-    assert "Stara informacja" not in summary
-
-
-def test_basic_report_has_all_nine_sections(sample_data):
-    md = layout_v2.render_basic_report_v2(sample_data)
-    for i in range(1, 10):
-        assert f"## {i}." in md, f"Brak sekcji {i} w raporcie regułowym"
-    assert md.startswith("# RAPORT RYNKOWY -- ")
-    assert "Disclaimer" in md
-    # ocena wpływu w monitoringu spółek
-    assert "**Wpływ: " in md
-    assert "Top 5 wydarzeń makro" in md
-    assert "Radar rynkowy" in md
 
 
 def test_parse_ai_sections_extended_headers():
@@ -299,14 +200,11 @@ def test_parse_ai_sections_extended_headers():
 
 
 def test_saturday_basic_report(sample_data, monkeypatch):
-    """Sobota: raport regułowy zawiera analizę trendu, trafność i czytelne prognozy."""
-    sample_data["is_saturday"] = True
-    sample_data["persist"] = False
-    monkeypatch.setattr(layout_v2, "evaluate_previous_predictions", lambda dry_run: {"dry": dry_run})
-    monkeypatch.setattr(
-        layout_v2, "format_accuracy_section",
-        lambda result: "### Trafnosc prognoz tygodniowych\n\n*mock*\n",
-    )
+    """Sobota: ruchy tygodniowe i jeden wiersz prognozy na spółkę, bez zapisu w podglądzie."""
+    sample_data.update(is_saturday=True, persist=False, now=datetime(2026, 7, 11, 7, 30),
+                       prediction_evaluation={})
+    sample_data["portfolio_details"]["MU"]["technicals"]["change_5d"] = -4.2
+    monkeypatch.setattr(layout_v2, "load_accuracy_feedback", lambda **_: {})
     monkeypatch.setattr(
         layout_v2, "build_rule_based_predictions",
         lambda details: [{"ticker": "MU", "direction": "up", "horizon_days": 5,
@@ -316,19 +214,13 @@ def test_saturday_basic_report(sample_data, monkeypatch):
     monkeypatch.setattr(layout_v2, "save_predictions", lambda preds: saved.append(preds))
 
     md = layout_v2.render_basic_report_v2(sample_data)
-    assert "## Analiza trendu (tygodniowa)" in md
-    assert "Trafnosc prognoz tygodniowych" in md
-    assert layout_v2.PREDICTION_REVIEW_HEADER in md
-    assert "## Prognozy do weryfikacji" in md
-    assert md.find("## Analiza trendu") < md.find("### Trafnosc prognoz tygodniowych")
-    assert md.find("### Trafnosc prognoz tygodniowych") < md.find(layout_v2.PREDICTION_REVIEW_HEADER)
-    assert md.find(layout_v2.PREDICTION_REVIEW_HEADER) < md.find("## Prognozy do weryfikacji")
-    assert not saved  # persist=False -> brak zapisu prognoz
-
-    forecast = md.split(layout_v2.PREDICTIONS_HEADER, 1)[1]
-    assert "### MU" in forecast and "wzrost" in forecast
-    assert "RSI 55 przy trendzie wzrostowym" in forecast
-    assert "kierunek=" not in forecast
+    assert md.startswith("# Tydzień na rynkach · 11.07")
+    assert "| S&P 500 | 6,100.00 | **+1.20%** |" in md
+    assert "**MU** · 100.00 USD · **-4.20%**" in md
+    assert "- **MU** ▲ wzrost · RSI 55 przy trendzie wzrostowym" in md
+    assert "Trafność wcześniejszych prognoz" in md
+    assert layout_v2.PREDICTION_REVIEW_HEADER not in md
+    assert not saved
 
 
 def test_saturday_feedback_keeps_only_current_company_details(monkeypatch):
@@ -374,7 +266,6 @@ def test_saturday_basic_report_persist_saves(sample_data, monkeypatch):
     sample_data["is_saturday"] = True
     sample_data["persist"] = True
     monkeypatch.setattr(layout_v2, "evaluate_previous_predictions", lambda dry_run: {})
-    monkeypatch.setattr(layout_v2, "format_accuracy_section", lambda result: "*mock*")
     preds = [{"ticker": "MU", "direction": "up", "horizon_days": 5, "thesis": "t"}]
     monkeypatch.setattr(layout_v2, "build_rule_based_predictions", lambda details: preds)
     saved = []
@@ -385,7 +276,6 @@ def test_saturday_basic_report_persist_saves(sample_data, monkeypatch):
 
 def test_non_saturday_has_no_saturday_sections(sample_data):
     md = layout_v2.render_basic_report_v2(sample_data)
-    assert "Analiza trendu" not in md
     assert "Prognozy do weryfikacji" not in md
 
 
@@ -446,8 +336,7 @@ def test_saturday_fallback_reviews_include_driver(sample_data, monkeypatch):
         }]
     }
     monkeypatch.setattr(layout_v2, "evaluate_previous_predictions", lambda dry_run: sample_data["prediction_evaluation"])
-    monkeypatch.setattr(layout_v2, "format_accuracy_section", lambda result: "*mock*")
-    md = layout_v2.render_basic_report_v2(sample_data)
+    md = layout_v2._basic_prediction_reviews(sample_data)
     assert "wynik=nietrafiona" in md
     assert "przeważyło=" in md
     assert "Micron beats estimates" in md
@@ -479,15 +368,6 @@ def test_saturday_prompt_forbids_zero_usd_and_has_week_facts(sample_data):
     assert "10b5-1" in prompt
 
 
-def test_basic_company_impact_rules():
-    assert layout_v2._basic_company_impact(
-        {"change_pct": 3.0}, {"volume_ratio_10d": 1.5}) == "pozytywny"
-    assert layout_v2._basic_company_impact(
-        {"change_pct": -3.0}, {}) == "negatywny"
-    assert layout_v2._basic_company_impact(
-        {"change_pct": 0.5}, {"volume_ratio_10d": 1.0}) == "neutralny"
-
-
 def test_basic_report_footer_names_rule_generator_and_reason(sample_data):
     md = layout_v2.render_basic_report_v2(sample_data, reason="błąd Gemini: TimeoutError")
     assert md.rstrip().endswith("> Źródło analizy: generator regułowy (błąd Gemini: TimeoutError)")
@@ -497,7 +377,7 @@ def test_basic_report_footer_names_rule_generator_and_reason(sample_data):
 
 
 def test_ai_report_footer_names_model(sample_data, monkeypatch):
-    sections = "\n\n".join(f"{heading}\nTreść" for heading in layout_v2.V2_AI_HEADERS)
+    sections = "\n\n".join(f"{heading}\n- Treść" for heading in layout_v2.V2_AI_HEADERS)
     monkeypatch.setattr(layout_v2, "_call_gemini_v2", lambda *_: (sections, "gemini-3.5-flash"))
     md = layout_v2.render_ai_report_v2(sample_data, "mock-key")
     assert md.rstrip().endswith("> Źródło analizy: Gemini gemini-3.5-flash")
@@ -510,3 +390,102 @@ def test_enrich_predictions_sets_model(sample_data):
     assert [p["model"] for p in preds] == ["gemini-4-hydrogen", "gemini-3.5-flash"]
     rule = layout_v2._enrich_predictions(sample_data, [{"ticker": "MU"}], "rule_based_pre_gemini")
     assert rule[0]["model"] == ""
+
+
+def test_markets_table_is_narrow_and_handles_missing_quotes(sample_data):
+    md = layout_v2.build_markets_md(sample_data)
+    assert "| S&P 500 | 6,100.00 | **+0.80%** |" in md
+    assert "| VIX | 14.20 | **-0.50%** |" in md
+    assert "| WIG20 | b/d | b/d |" in md
+    assert all(line.count("|") == 4 for line in md.splitlines() if line.startswith("|"))
+    assert "AIXA.DE +6.00% · NVDA +5.00% · INTC -4.00% · KGH +3.00%" in md
+
+
+def test_events_show_nearest_dates_with_macro_and_earnings(sample_data):
+    sample_data["macro_calendar"] += [
+        {"date": "2026-07-10", "country": "US", "event": "PPI", "impact": "high"},
+        {"date": "2026-07-09", "country": "US", "event": "Drobiazg", "impact": "low"},
+    ]
+    assert layout_v2.build_events_md(sample_data).splitlines()[2:] == [
+        "- **dziś** · Decyzja RPP",
+        "- **pt. 10.07** · CPI (inflacja US), PPI",
+        "- **niedz. 12.07** · wyniki MU",
+    ]
+    sample_data.update(macro_calendar=[], earnings_dates={})
+    assert layout_v2.build_events_md(sample_data) == ""
+
+
+def test_basic_report_is_short_and_uses_only_fresh_news(sample_data):
+    sample_data["news_data"] = {
+        "MU": [{"title": "Stara informacja", "url": "https://example.com/old", "date": "2026-06-30"},
+               {"title": "Nowa fabryka - Reuters", "publisher": "Reuters",
+                "url": "https://example.com/new", "date": "2026-07-08 06:30"}],
+        "^GSPC": [{"title": "Fed bez zmian", "publisher": "CNBC", "url": "https://example.com/fed",
+                   "date": "2026-07-07"}],
+    }
+    md = layout_v2.render_basic_report_v2(sample_data)
+    headers = [line for line in md.splitlines() if line.startswith("## ")]
+    assert headers == ["## Skrót", "## Rynki", "## Spółki", "## Newsy", "## Na co patrzeć"]
+    assert md.startswith("# Raport rynkowy · śr. 08.07")
+    assert "Nowa fabryka [Reuters](https://example.com/new)" in md
+    assert "Fed bez zmian [CNBC](https://example.com/fed)" in md
+    assert "Stara informacja" not in md
+    assert "nie rekomendacja" in md
+
+
+def test_ai_report_enforces_limits_and_resolves_sources(sample_data, monkeypatch):
+    long_sentence = "bardzo długie zdanie " * 40
+    prompts = []
+
+    def gemini(prompt, _):
+        prompts.append(prompt)
+        return "\n".join([
+            "## Skrót", *[f"- Punkt {i} {long_sentence}" for i in range(6)],
+            "## Spółki", "- MU: Wyniki powyżej prognoz [Z1].", "- XTB.WA: brak nowych informacji.",
+            "## Newsy", "- **Fed:** bez zmian [Z99]", "- **Ropa:** drożeje [link](https://evil.example)",
+        ]), "gemini-test"
+
+    monkeypatch.setattr(layout_v2, "_call_gemini_v2", gemini)
+    md = layout_v2.render_ai_report_v2(sample_data, "mock-key")
+
+    assert "https://example.com/mu" not in prompts[0] and "Micron beats estimates | [Z1]" in prompts[0]
+    assert "Wyniki powyżej prognoz. [Reuters](https://example.com/mu)" in md
+    assert "Punkt 2" in md and "Punkt 3" not in md
+    assert all(len(line.split()) <= layout_v2.MAX_WORDS + 2 for line in md.splitlines() if "Punkt" in line)
+    assert "evil.example" not in md and "Z99" not in md
+    assert "## Newsy" not in md  # żaden punkt nie ma znanego źródła
+    assert "**XTB** · 70.00 PLN · **-2.50%**" in md and "brak nowych" not in md
+
+
+def test_ai_report_without_summary_falls_back(sample_data, monkeypatch):
+    monkeypatch.setattr(layout_v2, "_call_gemini_v2",
+                        lambda *_: ("\n".join(layout_v2.V2_AI_HEADERS), "gemini-test"))
+    with pytest.raises(ValueError, match="pusty Skrót"):
+        layout_v2.render_ai_report_v2(sample_data, "mock-key")
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Krótko [A B](https://a.pl/x).", "Krótko [A B](https://a.pl/x)."),
+    ("Raz dwa trzy cztery. Pięć sześć [A B](https://a.pl/x)", "Raz dwa trzy cztery. [A B](https://a.pl/x)"),
+    ("Ma 5 tys. **akcji spółki** i więcej", "Ma 5 tys. **akcji spółki**…"),
+    ("Raz dwa trzy cztery **pięć sześć**", "Raz dwa trzy cztery **pięć…**"),
+])
+def test_clip_keeps_links_bold_and_sentences(text, expected):
+    assert layout_v2._clip(text, 5) == expected
+
+
+def test_key_filings_are_never_dropped(sample_data):
+    """Zgłoszenie po wysyłce maila jest oznaczane jako dostarczone, więc musi w nim być."""
+    def filing(ticker, form, number):
+        return Filing(ticker, "1", number, form, "2026-07-08", "", "", (), "a.htm", f"https://www.sec.gov/{number}")
+
+    scan = SecScan(filings=[filing("MU", "8-K", "a1"), filing("MU", "4", "a2"), filing("NBIS", "6-K", "a3")],
+                   warnings=["SEC HTTP 503"])
+    sample_data["sec_scan"] = scan
+    with_note = layout_v2.build_companies_md(sample_data, "## Spółki\n- MU: Nowa umowa.")
+    assert "Nowa umowa. [SEC 8-K](https://www.sec.gov/a1)" in with_note
+    without_note = layout_v2.build_companies_md(sample_data, "## Spółki\n- MU: brak")
+    assert "https://www.sec.gov/a1" in without_note
+    assert "**Zgłoszenia spoza portfela:** NBIS [SEC 6-K](https://www.sec.gov/a3)" in without_note
+    assert "sec.gov/a2" not in without_note
+    assert "> Braki danych: SEC HTTP 503." in layout_v2.render_basic_report_v2(sample_data)

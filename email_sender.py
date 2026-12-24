@@ -27,103 +27,76 @@ logger = logging.getLogger(__name__)
 EMAIL_CSS = """
 <style>
     body {
-        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, Roboto, 'Segoe UI', sans-serif;
         background-color: #0d1117;
         color: #c9d1d9;
-        max-width: 800px;
+        max-width: 600px;
         margin: 0 auto;
-        padding: 24px;
-        line-height: 1.6;
+        padding: 16px;
+        font-size: 16px;
+        line-height: 1.5;
+        overflow-wrap: break-word;
     }
     h1 {
-        color: #58a6ff;
-        border-bottom: 2px solid #21262d;
-        padding-bottom: 12px;
-        font-size: 24px;
+        color: #f0f6fc;
+        margin: 0 0 16px;
+        font-size: 22px;
+        line-height: 1.25;
     }
     h2 {
         color: #79c0ff;
-        border-bottom: 1px solid #21262d;
-        padding-bottom: 8px;
-        margin-top: 32px;
-        font-size: 20px;
+        border-top: 1px solid #30363d;
+        padding-top: 16px;
+        margin: 20px 0 8px;
+        font-size: 18px;
+        line-height: 1.3;
     }
-    h3 {
-        color: #d2a8ff;
-        margin-top: 24px;
-        font-size: 16px;
-    }
-    h4 {
-        color: #7ee787;
-        font-size: 14px;
+    p {
+        margin: 0 0 12px;
     }
     table {
         border-collapse: collapse;
         width: 100%;
-        margin: 16px 0;
-        font-size: 13px;
+        margin: 0 0 12px;
+        font-size: 16px;
+        font-variant-numeric: tabular-nums;
     }
     th {
-        background-color: #161b22;
-        color: #58a6ff;
-        padding: 10px 12px;
+        color: #8b949e;
+        padding: 4px 0;
+        font-size: 14px;
+        font-weight: 400;
         text-align: left;
-        border: 1px solid #30363d;
-        font-weight: 600;
     }
     td {
-        padding: 8px 12px;
-        border: 1px solid #30363d;
-        background-color: #0d1117;
+        padding: 6px 0;
+        border-top: 1px solid #21262d;
     }
-    tr:nth-child(even) td {
-        background-color: #161b22;
+    th + th, td + td {
+        padding-left: 12px;
+        white-space: nowrap;
     }
     blockquote {
-        border-left: 4px solid #f0883e;
-        background-color: #161b22;
-        padding: 12px 16px;
-        margin: 16px 0;
-        border-radius: 4px;
-        color: #d29922;
+        margin: 16px 0 0;
+        color: #8b949e;
+        font-size: 14px;
+    }
+    blockquote p {
+        margin: 0;
     }
     strong {
         color: #f0f6fc;
     }
-    em {
-        color: #8b949e;
-    }
-    code {
-        background-color: #161b22;
-        padding: 2px 6px;
-        border-radius: 4px;
-        font-size: 13px;
-        color: #79c0ff;
-    }
-    hr {
-        border: none;
-        border-top: 1px solid #21262d;
-        margin: 24px 0;
-    }
     ul, ol {
-        padding-left: 24px;
+        margin: 0 0 12px;
+        padding-left: 20px;
     }
     li {
-        margin-bottom: 4px;
+        margin-bottom: 8px;
     }
     a {
         color: #58a6ff;
-        text-decoration: none;
-    }
-    a:hover {
         text-decoration: underline;
-    }
-    .footer {
-        margin-top: 32px;
-        padding-top: 16px;
-        border-top: 1px solid #21262d;
-        color: #484f58;
-        font-size: 12px;
     }
 </style>
 """
@@ -149,9 +122,9 @@ def colorize_percentages(html: str) -> str:
 
 
 def _colorize_report_sections(html: str) -> str:
-    # Podsumowanie i prognozy zawierają także neutralne poziomy, wskaźniki i odczyty sentymentu.
-    # W tych sekcjach kolor, jeśli występuje, nadaje renderer na podstawie rodzaju wartości.
-    neutral_sections = {"1. Executive Summary", "9. Sentyment", "Prognozy do weryfikacji"}
+    # W zdaniach plus nie zawsze jest dobrą wiadomością (np. VIX, inflacja, pozycje CFTC),
+    # więc kolor dostają tylko sekcje z kursami.
+    neutral_sections = {"Skrót", "Newsy", "Prognozy do weryfikacji"}
     sections = re.split(r"(?=<h2>)", html)
     result = []
     for section in sections:
@@ -185,10 +158,6 @@ def markdown_to_html(md_content: str) -> str:
 </head>
 <body>
     {html_body}
-    <div class="footer">
-        <p>📧 Wygenerowano automatycznie przez Market Report Engine<br>
-        Raport ma charakter informacyjny i nie stanowi rekomendacji inwestycyjnej.</p>
-    </div>
 </body>
 </html>"""
     
